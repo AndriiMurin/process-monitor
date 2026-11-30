@@ -21,6 +21,10 @@ public class AppDbContext : DbContext
             entity.ToTable("ProcessExecutions");
             entity.HasKey(e => e.Id);
 
+            entity.HasIndex(e => e.InstanceId).IsUnique();
+            entity.HasIndex(e => new { e.Pid, e.StartedAt }).IsUnique()
+                  .HasFilter("InstanceId IS NOT NULL AND IsStartTimeEstimated = 0");
+
             entity.Property(e => e.ProcessName)
                   .IsRequired()
                   .HasMaxLength(255);

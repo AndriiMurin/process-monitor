@@ -15,10 +15,13 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(options =>
             options.UseSqlite(connectionString));
         services.AddSingleton<IProcessMonitoringService, ProcessMonitoringService>();
+        services.AddSingleton<IProcessEventDetector, ProcessEventDetector>();
+        services.AddSingleton<IProcessHistoryCoordinator, ProcessHistoryCoordinator>();
         services.AddSingleton<IProcessControlService, ProcessControlService>();
         services.AddScoped<IBlockedProcessService, BlockedProcessService>();
 
         services.AddScoped<IProcessExecutionHistoryService, ProcessExecutionHistoryService>();
+        services.AddScoped<IProcessHistoryStatisticsService, ProcessHistoryStatisticsService>();
 
         return services;
     }
