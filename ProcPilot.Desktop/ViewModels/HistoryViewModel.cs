@@ -1,47 +1,97 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
+using System.Windows.Input;
+using Microsoft.Extensions.DependencyInjection;
+using ProcPilot.Application.Interfaces;
 using ProcPilot.Desktop.Infrastructure;
+using ProcPilot.Domain.Models;
 
-namespace ProcPilot.Desktop.ViewModels
+namespace ProcPilot.Desktop.ViewModels;
+
+public sealed class HistoryViewModel : ViewModelBase, IDisposable
 {
-    public sealed class HistoryViewModel : ViewModelBase
+    private readonly IServiceScopeFactory _scopes;
+    private readonly IProcessHistoryCoordinator _coordinator;
+    private readonly CancellationTokenSource _cancellation = new();
+    private bool _refreshing;
+    private bool _disposed;
+    private string _processName = string.Empty;
+    private string _errorMessage = string.Empty;
+    private string _monitoringError = string.Empty;
+    private string _statisticsSummary = "Enter a process name to view its statistics.";
+
+    public HistoryViewModel(IServiceScopeFactory scopes, IProcessHistoryCoordinator coordinator)
     {
-        public HistoryViewModel()
+        _scopes = scopes;
+        _coordinator = coordinator;
+        RefreshCommand = new RelayCommand(_ => _ = RefreshAsync());
+    }
+
+    public ObservableCollection<ProcessHistoryEntryViewModel> Entries { get; } = new();
+    public bool HasHistory => Entries.Count > 0;
+    public ICommand RefreshCommand { get; }
+    public string ProcessName { get => _processName; set => SetProperty(ref _processName, value); }
+    public string ErrorMessage { get => _errorMessage; private set => SetProperty(ref _errorMessage, value); }
+    public string MonitoringError { get => _monitoringError; private set => SetProperty(ref _monitoringError, value); }
+    public string StatisticsSummary { get => _statisticsSummary; private set => SetProperty(ref _statisticsSummary, value); }
+
+    public async Task RefreshAsync()
+    {
+        if (_refreshing || _disposed) return;
+        _refreshing = true;
+        var name = ProcessName.Trim();
+        var token = _cancellation.Token;
+        try
         {
-            Entries = new ObservableCollection<ProcessHistoryEntryViewModel>
+            MonitoringError = _coordinator.LastError is string error
+                ? $"History tracking will retry ({_coordinator.PendingWriteCount} pending): {error}" : string.Empty;
+            var result = await Task.Run(async () =>
             {
-                new("ProcPilot.Desktop", 14820, DateTime.Today.AddHours(8).AddMinutes(12), DateTime.Today.AddHours(8).AddMinutes(47)),
-                new("VisualStudio", 9324, DateTime.Today.AddHours(7).AddMinutes(35), DateTime.Today.AddHours(9).AddMinutes(18)),
-                new("msedge", 22116, DateTime.Today.AddHours(6).AddMinutes(52), DateTime.Today.AddHours(7).AddMinutes(28)),
-                new("explorer", 6040, DateTime.Today.AddHours(6).AddMinutes(10), DateTime.Today.AddHours(9).AddMinutes(2))
-            };
+                await using var scope = _scopes.CreateAsyncScope();
+                var history = scope.ServiceProvider.GetRequiredService<IProcessExecutionHistoryService>();
+                var entries = name.Length == 0
+                    ? await history.GetAllAsync(token)
+                    : await history.GetByProcessNameAsync(name, token);
+                var stats = name.Length == 0 ? null : await scope.ServiceProvider
+                    .GetRequiredService<IProcessHistoryStatisticsService>().GetStatisticsAsync(name, token);
+                return (entries, stats);
+            }, token);
 
-            Entries.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasHistory));
+            if (_disposed || name != ProcessName.Trim()) return;
+            Entries.Clear();
+            foreach (var entry in result.entries) Entries.Add(new ProcessHistoryEntryViewModel(entry));
+            OnPropertyChanged(nameof(HasHistory));
+            StatisticsSummary = result.stats is { } stats
+                ? $"Launches: {stats.LaunchCount}   |   Completed duration: {stats.TotalCompletedDuration:c}   |   Last start: {FormatDate(stats.LastStartedAt)}"
+                : "Enter a process name to view its statistics.";
+            ErrorMessage = string.Empty;
         }
-
-        public ObservableCollection<ProcessHistoryEntryViewModel> Entries { get; }
-
-        public bool HasHistory => Entries.Count > 0;
-    }
-
-    public sealed class ProcessHistoryEntryViewModel
-    {
-        public ProcessHistoryEntryViewModel(string processName, int pid, DateTime startedAt, DateTime endedAt)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            ProcessName = processName;
-            Pid = pid.ToString();
-            StartedAt = startedAt.ToString("MMM d, yyyy HH:mm:ss");
-            EndedAt = endedAt.ToString("MMM d, yyyy HH:mm:ss");
-            Duration = (endedAt - startedAt).ToString("hh\\:mm\\:ss");
+            if (!_disposed) ErrorMessage = $"Unable to load history: {ex.Message}";
         }
-
-        public string ProcessName { get; }
-
-        public string Pid { get; }
-
-        public string StartedAt { get; }
-
-        public string EndedAt { get; }
-
-        public string Duration { get; }
+        finally { _refreshing = false; }
     }
+
+    internal static string FormatDate(DateTime? date) => date.HasValue
+        ? DateTime.SpecifyKind(date.Value, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+        : "Not recorded";
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _cancellation.Cancel();
+        _cancellation.Dispose();
+    }
+}
+
+public sealed class ProcessHistoryEntryViewModel(ProcessExecution execution)
+{
+    public string ProcessName => execution.ProcessName;
+    public string Pid => execution.Pid.ToString();
+    public string StartedAt => HistoryViewModel.FormatDate(execution.StartedAt) + (execution.IsStartTimeEstimated ? " (estimated)" : "");
+    public string EndedAt => HistoryViewModel.FormatDate(execution.EndedAt);
+    public string Duration => execution.EndedAt is DateTime end && end >= execution.StartedAt
+        ? (end - execution.StartedAt).ToString("c") : "Not recorded";
 }

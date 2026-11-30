@@ -6,6 +6,8 @@
 
         public string Name { get; set; } = string.Empty;
 
+        public DateTime? StartedAt { get; set; }
+
         public double? CpuPercent { get; set; }
 
         public double? RamMb { get; set; }

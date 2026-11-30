@@ -16,22 +16,21 @@ namespace ProcPilot.Infrastructure.Services
                 {
                     using (process)
                     {
+                        // Process.GetProcesses supplies the PID even if the remaining
+                        // details are protected. Keep it so denied access is not an exit.
+                        var snapshot = new ProcessSnapshot { Pid = process.Id };
                         try
                         {
-                            return new ProcessSnapshot { Pid = process.Id, Name = process.ProcessName };
+                            snapshot.Name = process.ProcessName;
                         }
-                        catch (Win32Exception)
+                        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException)
                         {
-                            return null;
+                            // Empty name explicitly means unavailable; retain the PID.
                         }
-                        catch (InvalidOperationException)
-                        {
-                            return null;
-                        }
+                        snapshot.StartedAt = TryRead(() => process.StartTime)?.ToUniversalTime();
+                        return snapshot;
                     }
                 })
-                .Where(snapshot => snapshot is not null)
-                .Cast<ProcessSnapshot>()
                 .ToList();
         }
 
@@ -59,6 +58,7 @@ namespace ProcPilot.Infrastructure.Services
                         }
 
                         var startTime = TryRead(() => process.StartTime)?.ToUniversalTime();
+                        snapshot.StartedAt = startTime;
                         var totalProcessorTime = TryRead(() => process.TotalProcessorTime);
                         var sampledAt = DateTime.UtcNow;
                         if (startTime.HasValue)
@@ -95,6 +95,10 @@ namespace ProcPilot.Infrastructure.Services
                     catch (InvalidOperationException)
                     {
                         // process mógł się skończyć
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        // Process details are not accessible to this user.
                     }
                 }
             }

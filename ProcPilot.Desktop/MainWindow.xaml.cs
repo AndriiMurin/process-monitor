@@ -12,10 +12,10 @@ namespace ProcPilot.Desktop
     {
         private Rect? _normalBounds;
 
-        public MainWindow(IProcessMonitoringService processMonitoringService)
+        public MainWindow(IProcessMonitoringService processMonitoringService, HistoryViewModel history)
         {
             InitializeComponent();
-            var viewModel = new MainWindowViewModel(processMonitoringService);
+            var viewModel = new MainWindowViewModel(processMonitoringService, history);
             DataContext = viewModel;
             CpuGraph.Points = viewModel.CpuChartPoints;
             MemoryGraph.Points = viewModel.MemoryChartPoints;

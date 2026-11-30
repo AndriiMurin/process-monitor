@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using ProcPilot.Infrastructure;
 using ProcPilot.Infrastructure.Database;
 using ProcPilot.Desktop.ViewModels;
+using ProcPilot.Application.Interfaces;
+using System.Diagnostics;
 
 namespace ProcPilot.Desktop
 {
@@ -13,6 +15,8 @@ namespace ProcPilot.Desktop
     public partial class App : System.Windows.Application
     {
         public static IServiceProvider Services { get; private set; } = null!;
+        private readonly CancellationTokenSource _monitoringCancellation = new();
+        private Task? _monitoringTask;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -21,6 +25,7 @@ namespace ProcPilot.Desktop
             var services = new ServiceCollection();
             services.AddInfrastructure();
             services.AddTransient<MainWindow>();
+            services.AddTransient<HistoryViewModel>();
 
             Services = services.BuildServiceProvider();
 
@@ -29,8 +34,48 @@ namespace ProcPilot.Desktop
             var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             dbContext.Database.Migrate();
 
+            var coordinator = Services.GetRequiredService<IProcessHistoryCoordinator>();
+            _monitoringTask = Task.Run(() => MonitorAsync(coordinator, _monitoringCancellation.Token));
+
             var window = Services.GetRequiredService<MainWindow>();
             window.Show();
+        }
+
+        private static async Task MonitorAsync(IProcessHistoryCoordinator coordinator, CancellationToken token)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            try
+            {
+                do
+                {
+                    await coordinator.PollAsync(token).ConfigureAwait(false);
+                    if (coordinator.LastError is string error) Trace.TraceWarning(error);
+                } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            _monitoringCancellation.Cancel();
+            try
+            {
+                _monitoringTask?.GetAwaiter().GetResult();
+                // Give queued writes one final bounded attempt before disposing DI.
+                using var flush = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                Services.GetRequiredService<IProcessHistoryCoordinator>().PollAsync(flush.Token)
+                    .GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning($"Unable to finish process history tracking: {ex.Message}");
+            }
+            finally
+            {
+                _monitoringCancellation.Dispose();
+                (Services as IDisposable)?.Dispose();
+                base.OnExit(e);
+            }
         }
     }
 }

@@ -37,7 +37,7 @@ namespace ProcPilot.Desktop.ViewModels
         private const double ChartWidth = 800;
         private const double ChartHeight = 300;
 
-        public MainWindowViewModel(IProcessMonitoringService processMonitoringService)
+        public MainWindowViewModel(IProcessMonitoringService processMonitoringService, HistoryViewModel history)
         {
             ArgumentNullException.ThrowIfNull(processMonitoringService);
 
@@ -52,7 +52,7 @@ namespace ProcPilot.Desktop.ViewModels
             };
 
             _selectedTheme = Themes[0];
-            History = new HistoryViewModel();
+            History = history;
             Processes = new ObservableCollection<ProcessRowViewModel>();
             ProcessesView = CollectionViewSource.GetDefaultView(Processes);
             ProcessesView.Filter = FilterProcess;
@@ -330,6 +330,7 @@ namespace ProcPilot.Desktop.ViewModels
             if (page is "Dashboard" or "Processes" or "Performance" or "Settings" or "History")
             {
                 CurrentPage = page;
+                if (IsHistory) _ = History.RefreshAsync();
             }
         }
 
@@ -561,10 +562,12 @@ namespace ProcPilot.Desktop.ViewModels
         {
             _refreshTimer.Stop();
             _refreshTimer.Tick -= RefreshTimer_Tick;
+            History.Dispose();
         }
 
         private void RefreshTimer_Tick(object? sender, EventArgs e)
         {
+            if (IsHistory) _ = History.RefreshAsync();
             if (IsAutoRefreshEnabled && !IsLoading)
             {
                 _ = RefreshAsync();
@@ -622,7 +625,10 @@ namespace ProcPilot.Desktop.ViewModels
         {
             ArgumentNullException.ThrowIfNull(snapshot);
 
-            SetProperty(ref _name, snapshot.Name);
+            if (!string.IsNullOrWhiteSpace(snapshot.Name))
+                SetProperty(ref _name, snapshot.Name);
+            else if (string.IsNullOrWhiteSpace(_name))
+                SetProperty(ref _name, $"Unknown (PID {snapshot.Pid})");
             SetProperty(ref _pid, snapshot.Pid.ToString());
 
             // A process sample can temporarily omit CPU, memory, or start-time data

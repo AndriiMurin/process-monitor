@@ -65,7 +65,25 @@
     </UserControl.Resources>
 
     <Grid>
-        <Border Background="#2A2A2A"
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,14">
+            <TextBlock Text="Process history" FontSize="19" Foreground="#F2F6F9" />
+            <TextBlock Text="Starts observed while ProcPilot is open. An absent end time means it was not recorded."
+                       Foreground="#B9CBD8" Margin="0,6,0,10" TextWrapping="Wrap" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshCommand}"
+                        Padding="16,6" Margin="10,0,0,0" />
+                <TextBox Text="{Binding ProcessName, UpdateSourceTrigger=PropertyChanged}" Padding="8,6"
+                         ToolTip="Exact process name, without .exe for monitored processes. Leave blank for all history." />
+            </DockPanel>
+            <TextBlock Text="{Binding StatisticsSummary}" Foreground="#B9CBD8" Margin="0,10,0,0" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFB3B3" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding MonitoringError}" Foreground="#FFB3B3" TextWrapping="Wrap" />
+        </StackPanel>
+        <Border Grid.Row="1" Background="#2A2A2A"
                 BorderBrush="#3A3A3A"
                 BorderThickness="1"
                 Padding="22,18,22,10"
@@ -80,7 +98,7 @@
                     <TextBlock Text="Process history"
                                Foreground="#F2F6F9"
                                FontSize="15" />
-                    <TextBlock Text="Completed process runs"
+                    <TextBlock Text="Recorded process runs"
                                Foreground="#B9CBD8"
                                FontSize="11"
                                HorizontalAlignment="Right"
@@ -88,6 +106,7 @@
                 </Grid>
 
                 <DataGrid Grid.Row="1"
+                          IsReadOnly="True"
                           ItemsSource="{Binding Entries}"
                           Style="{StaticResource ProcessDataGrid}"
                           ColumnHeaderStyle="{StaticResource ProcessDataGridHeader}"
@@ -104,7 +123,7 @@
             </Grid>
         </Border>
 
-        <Grid Background="#242424" Style="{StaticResource HistoryEmptyState}">
+        <Grid Grid.Row="1" Background="#242424" Style="{StaticResource HistoryEmptyState}">
             <Border Background="#2A2A2A"
                     BorderBrush="#6B899E"
                     BorderThickness="1"
@@ -112,11 +131,11 @@
                     Style="{StaticResource AnimatedCard}">
                 <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center">
-                    <TextBlock Text="No process history yet"
+                    <TextBlock Text="No matching process history"
                                Foreground="#F2F6F9"
                                FontSize="19"
                                HorizontalAlignment="Center" />
-                    <TextBlock Text="Completed process runs will appear here when history tracking is connected."
+                    <TextBlock Text="Start a process after opening ProcPilot, or clear the name filter."
                                Foreground="#B9CBD8"
                                FontSize="12"
                                Margin="0,8,0,0"

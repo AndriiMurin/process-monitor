@@ -51,6 +51,12 @@ namespace ProcPilot.Infrastructure.Database.Migrations
                     b.Property<DateTime?>("EndedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("InstanceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsStartTimeEstimated")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Pid")
                         .HasColumnType("INTEGER");
 
@@ -63,6 +69,13 @@ namespace ProcPilot.Infrastructure.Database.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("InstanceId")
+                        .IsUnique();
+
+                    b.HasIndex("Pid", "StartedAt")
+                        .IsUnique()
+                        .HasFilter("InstanceId IS NOT NULL AND IsStartTimeEstimated = 0");
 
                     b.ToTable("ProcessExecutions", (string)null);
                 });
