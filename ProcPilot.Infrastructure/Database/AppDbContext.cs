@@ -7,6 +7,8 @@ public class AppDbContext : DbContext
 {
     public DbSet<ProcessExecution> ProcessExecutions => Set<ProcessExecution>();
     public DbSet<BlockedProcess> BlockedProcesses => Set<BlockedProcess>();
+    public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
+    public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
 
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
@@ -53,6 +55,41 @@ public class AppDbContext : DbContext
 
             entity.HasIndex(e => e.ProcessName)
                   .IsUnique();
+        });
+
+        modelBuilder.Entity<NotificationRule>(entity =>
+        {
+            entity.ToTable("NotificationRules");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.ProcessName)
+                  .IsRequired()
+                  .HasMaxLength(255)
+                  .UseCollation("NOCASE");
+
+            entity.Property(e => e.IsEnabled)
+                  .IsRequired();
+
+            entity.Property(e => e.CreatedAt)
+                  .IsRequired();
+
+            entity.HasIndex(e => e.ProcessName)
+                  .IsUnique();
+        });
+
+        modelBuilder.Entity<NotificationSettings>(entity =>
+        {
+            entity.ToTable("NotificationSettings");
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.Id)
+                  .ValueGeneratedNever();
+
+            entity.Property(e => e.IsEnabled)
+                  .IsRequired();
+
+            entity.Property(e => e.UpdatedAt)
+                  .IsRequired();
         });
     }
 }
