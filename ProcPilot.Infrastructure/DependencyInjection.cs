@@ -25,6 +25,7 @@ public static class DependencyInjection
 
         services.AddScoped<IProcessExecutionHistoryService, ProcessExecutionHistoryService>();
         services.AddScoped<IProcessHistoryStatisticsService, ProcessHistoryStatisticsService>();
+        services.AddScoped<INotificationRuleService, NotificationRuleService>();
 
         return services;
     }
