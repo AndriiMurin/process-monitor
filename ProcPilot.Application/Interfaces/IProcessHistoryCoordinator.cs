@@ -1,8 +1,8 @@
 namespace ProcPilot.Application.Interfaces;
 
-public interface IProcessHistoryCoordinator
+public interface IProcessHistoryCoordinator : IProcessEventHandler
 {
     string? LastError { get; }
     int PendingWriteCount { get; }
-    Task PollAsync(CancellationToken cancellationToken = default);
+    Task FlushAsync(CancellationToken cancellationToken = default);
 }

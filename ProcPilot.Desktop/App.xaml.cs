@@ -34,14 +34,14 @@ namespace ProcPilot.Desktop
             var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             dbContext.Database.Migrate();
 
-            var coordinator = Services.GetRequiredService<IProcessHistoryCoordinator>();
+            var coordinator = Services.GetRequiredService<IProcessEventCoordinator>();
             _monitoringTask = Task.Run(() => MonitorAsync(coordinator, _monitoringCancellation.Token));
 
             var window = Services.GetRequiredService<MainWindow>();
             window.Show();
         }
 
-        private static async Task MonitorAsync(IProcessHistoryCoordinator coordinator, CancellationToken token)
+        private static async Task MonitorAsync(IProcessEventCoordinator coordinator, CancellationToken token)
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             try
@@ -50,6 +50,8 @@ namespace ProcPilot.Desktop
                 {
                     await coordinator.PollAsync(token).ConfigureAwait(false);
                     if (coordinator.LastError is string error) Trace.TraceWarning(error);
+                    if (Services.GetRequiredService<IProcessHistoryCoordinator>().LastError is string historyError)
+                        Trace.TraceWarning(historyError);
                 } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -63,8 +65,13 @@ namespace ProcPilot.Desktop
                 _monitoringTask?.GetAwaiter().GetResult();
                 // Give queued writes one final bounded attempt before disposing DI.
                 using var flush = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                Services.GetRequiredService<IProcessHistoryCoordinator>().PollAsync(flush.Token)
+                var errors = Services.GetRequiredService<IProcessEventDispatcher>().DispatchAsync([], flush.Token)
                     .GetAwaiter().GetResult();
+                foreach (var error in errors) Trace.TraceWarning(error);
+                Services.GetRequiredService<IProcessHistoryCoordinator>().FlushAsync(flush.Token)
+                    .GetAwaiter().GetResult();
+                if (Services.GetRequiredService<IProcessHistoryCoordinator>().LastError is string historyError)
+                    Trace.TraceWarning(historyError);
             }
             catch (Exception ex)
             {

@@ -17,20 +17,20 @@ public class ProcessHistoryCoordinatorTests
         new ServiceCollection().AddSingleton<IProcessExecutionHistoryService>(history).BuildServiceProvider();
 
     [Fact]
-    public async Task Poll_PersistsStartAndEndOnceEvenWhenEventsAreRepeated()
+    public async Task Handle_PersistsStartAndEndOnceEvenWhenEventsAreRepeated()
     {
         var history = new MemoryHistoryService();
         var source = new ScriptedEventDetector();
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
         var start = Started();
         source.Events = [start, start];
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         Assert.Null(Assert.Single(history.Entries).EndedAt);
         source.Events = [Exited(start), Exited(start)];
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         source.Events = [start, Exited(start)];
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         var execution = Assert.Single(history.Entries);
         Assert.Equal(start.InstanceId, execution.InstanceId);
         Assert.Equal(Start.AddMinutes(5), execution.EndedAt);
@@ -39,20 +39,20 @@ public class ProcessHistoryCoordinatorTests
     }
 
     [Fact]
-    public async Task Poll_RetriesFailedInsertAndExitWithoutBlockingOtherProcesses()
+    public async Task Handle_RetriesFailedInsertAndExitWithoutBlockingOtherProcesses()
     {
         var history = new MemoryHistoryService { AddFailures = 1 };
         var first = Started(1);
         var second = Started(2);
         var source = new ScriptedEventDetector { Events = [first, second] };
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
-        await coordinator.PollAsync();
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
+        await coordinator.HandleAsync(source.Sample());
         Assert.Equal(2, Assert.Single(history.Entries).Pid);
         Assert.Equal(1, coordinator.PendingWriteCount);
         Assert.NotNull(coordinator.LastError);
         source.Events = [Exited(first)];
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         Assert.Equal(2, history.Entries.Count);
         Assert.NotNull(history.Entries.Single(e => e.Pid == 1).EndedAt);
         Assert.Null(coordinator.LastError);
@@ -60,51 +60,51 @@ public class ProcessHistoryCoordinatorTests
     }
 
     [Fact]
-    public async Task Poll_RetryAfterLostInsertResponseDoesNotDuplicateHistory()
+    public async Task Handle_RetryAfterLostInsertResponseDoesNotDuplicateHistory()
     {
         var history = new MemoryHistoryService { LoseNextInsertResponse = true };
         var start = Started();
         var source = new ScriptedEventDetector { Events = [start] };
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
-        await coordinator.PollAsync();
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
+        await coordinator.HandleAsync(source.Sample());
         Assert.Single(history.Entries);
         Assert.Equal(1, coordinator.PendingWriteCount);
         source.Events = [Exited(start)];
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         Assert.NotNull(Assert.Single(history.Entries).EndedAt);
         Assert.Equal(2, history.AddCalls);
     }
 
     [Fact]
-    public async Task Poll_RetriesCompletionEvenWhenNextSampleFails()
+    public async Task Handle_RetriesCompletionWithoutNewEvents()
     {
         var history = new MemoryHistoryService { CompletionFailures = 1 };
         var start = Started();
         var source = new ScriptedEventDetector { Events = [start, Exited(start)] };
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
-        await coordinator.PollAsync();
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
+        await coordinator.HandleAsync(source.Sample());
         Assert.Equal(1, coordinator.PendingWriteCount);
-        source.Fail = true;
-        await coordinator.PollAsync();
+        source.Events = [];
+        await coordinator.HandleAsync(source.Sample());
         Assert.NotNull(Assert.Single(history.Entries).EndedAt);
         Assert.Equal(1, history.AddCalls);
         Assert.Equal(0, coordinator.PendingWriteCount);
-        Assert.Contains("sample", coordinator.LastError);
+        Assert.Null(coordinator.LastError);
     }
 
     [Fact]
-    public async Task Poll_MissingDetailsUseObservedStartAndKeepTheSameInstanceOnExit()
+    public async Task Handle_MissingDetailsUseObservedStartAndKeepTheSameInstanceOnExit()
     {
         var history = new MemoryHistoryService();
         var start = Started() with { ProcessName = "", StartedAt = null };
         var source = new ScriptedEventDetector { Events = [start] };
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
-        await coordinator.PollAsync();
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
+        await coordinator.HandleAsync(source.Sample());
         source.Events = [Exited(start) with { StartedAt = Start, ProcessName = "editor" }];
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         var execution = Assert.Single(history.Entries);
         Assert.Equal("Unknown (PID 42)", execution.ProcessName);
         Assert.Equal(Start, execution.StartedAt);
@@ -113,27 +113,27 @@ public class ProcessHistoryCoordinatorTests
     }
 
     [Fact]
-    public async Task Poll_CancellationRetainsPendingEventsForRetry()
+    public async Task Handle_CancellationRetainsPendingEventsForRetry()
     {
         var history = new MemoryHistoryService { CancelNextInsert = true };
         var source = new ScriptedEventDetector { Events = [Started()] };
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => coordinator.PollAsync());
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => coordinator.HandleAsync(source.Sample()));
         Assert.Equal(1, coordinator.PendingWriteCount);
-        await coordinator.PollAsync();
+        await coordinator.HandleAsync(source.Sample());
         Assert.Single(history.Entries);
         Assert.Equal(0, coordinator.PendingWriteCount);
     }
 
     [Fact]
-    public async Task Poll_ExitOfBaselineProcessDoesNotInventAStart()
+    public async Task Handle_ExitOfBaselineProcessDoesNotInventAStart()
     {
         var history = new MemoryHistoryService();
         var source = new ScriptedEventDetector { Events = [Exited(Started())] };
         using var provider = Provider(history);
-        var coordinator = new ProcessHistoryCoordinator(source, provider.GetRequiredService<IServiceScopeFactory>());
-        await coordinator.PollAsync();
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>());
+        await coordinator.HandleAsync(source.Sample());
         Assert.Empty(history.Entries);
     }
 }

@@ -25,6 +25,10 @@ public class ProcessHistoryIntegrationTests
         services.AddDbContext<AppDbContext>(options => options.UseSqlite(connection));
         services.AddSingleton<IProcessMonitoringService>(source);
         services.AddSingleton<TimeProvider>(clock);
+        var blockingModule = new ObservingHandler();
+        var notificationModule = new ObservingHandler();
+        services.AddSingleton<IProcessEventHandler>(blockingModule);
+        services.AddSingleton<IProcessEventHandler>(notificationModule);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateScopes = true, ValidateOnBuild = true
@@ -33,7 +37,7 @@ public class ProcessHistoryIntegrationTests
         {
             await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
         }
-        var coordinator = provider.GetRequiredService<IProcessHistoryCoordinator>();
+        var coordinator = provider.GetRequiredService<IProcessEventCoordinator>();
         await coordinator.PollAsync(); // Empty baseline.
         source.Processes = [new ProcessSnapshot { Pid = 15, Name = "editor", StartedAt = clock.Now.UtcDateTime }];
         await coordinator.PollAsync();
@@ -45,6 +49,11 @@ public class ProcessHistoryIntegrationTests
         source.Processes = [];
         await coordinator.PollAsync();
         Assert.Null(coordinator.LastError);
+        Assert.Null(provider.GetRequiredService<IProcessHistoryCoordinator>().LastError);
+        Assert.Contains(provider.GetRequiredService<IProcessHistoryCoordinator>(),
+            provider.GetServices<IProcessEventHandler>());
+        Assert.Equal(4, blockingModule.Events.Count);
+        Assert.Equal(blockingModule.Events.ToArray(), notificationModule.Events.ToArray());
 
         await using var readScope = provider.CreateAsyncScope();
         var history = readScope.ServiceProvider.GetRequiredService<IProcessExecutionHistoryService>();
@@ -110,6 +119,17 @@ public class ProcessHistoryIntegrationTests
     {
         public DateTimeOffset Now { get; set; } = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    // Test receivers stand in for independent modules; no blocking or notification policy is added here.
+    private sealed class ObservingHandler : IProcessEventHandler
+    {
+        public List<ProcessEvent> Events { get; } = [];
+        public Task HandleAsync(IReadOnlyList<ProcessEvent> events, CancellationToken cancellationToken = default)
+        {
+            Events.AddRange(events);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class ControlledMonitoring : IProcessMonitoringService
