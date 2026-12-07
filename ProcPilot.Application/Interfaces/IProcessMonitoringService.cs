@@ -10,6 +10,8 @@ namespace ProcPilot.Application.Interfaces
 
         SystemResourceSnapshot GetSystemResources();
 
+        SystemResourceSnapshot GetSystemResources(IReadOnlyList<ProcessSnapshot> processes);
+
         void TerminateProcess(int processId);
 
         void StartProcess(string fileNameOrPath);

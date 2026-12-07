@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -21,21 +22,28 @@ namespace ProcPilot.Desktop.ViewModels
         private bool _isLoading;
         private bool _isAutoRefreshEnabled = true;
         private string _processFilterText = string.Empty;
+        private string _monitoringStatus = "Waiting for first sample";
         private string _startProcessPath = string.Empty;
         private ProcessRowViewModel? _selectedProcess;
         private string _cpuUsage = "N/A";
         private string _memoryUsage = "N/A";
         private string _selectedPerformanceMetric = "CPU";
         private int _processCount;
+        private int _namedProcessCount;
+        private int _cpuAvailableProcessCount;
+        private int _memoryAvailableProcessCount;
+        private double _lastScanMilliseconds;
         private readonly DispatcherTimer _refreshTimer;
         private readonly SemaphoreSlim _refreshGate = new(1, 1);
-        private readonly SemaphoreSlim _metricsRefreshGate = new(1, 1);
         private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
-        private readonly Queue<double> _cpuHistory = new();
-        private readonly Queue<double> _memoryHistory = new();
-        private const int ChartSampleCount = 30;
+        private readonly Queue<TimedChartSample> _cpuHistory = new();
+        private readonly Queue<TimedChartSample> _memoryHistory = new();
+        private static readonly TimeSpan CpuChartWindow = TimeSpan.FromSeconds(60);
+        private static readonly TimeSpan CpuChartGapThreshold = TimeSpan.FromSeconds(2.5);
+        private const int CpuChartSmoothingSamples = 3;
         private const double ChartWidth = 800;
         private const double ChartHeight = 300;
+        private readonly record struct TimedChartSample(long Timestamp, double Value);
 
         public MainWindowViewModel(IProcessMonitoringService processMonitoringService, HistoryViewModel history)
         {
@@ -85,6 +93,12 @@ namespace ProcPilot.Desktop.ViewModels
 
         public int ProcessCount => _processCount;
 
+        public string MonitoringStatus
+        {
+            get => _monitoringStatus;
+            private set => SetProperty(ref _monitoringStatus, value);
+        }
+
         public string ErrorMessage
         {
             get => _errorMessage;
@@ -117,18 +131,23 @@ namespace ProcPilot.Desktop.ViewModels
             private set => SetProperty(ref _memoryUsage, value);
         }
 
-        public PointCollection CpuChartPoints { get; } = new();
-
         public PointCollection MemoryChartPoints { get; } = new();
-
-        private PointCollection _cpuAreaPoints = new();
 
         private PointCollection _memoryAreaPoints = new();
 
-        public PointCollection CpuAreaPoints
+        private Geometry _cpuGraphGeometry = Geometry.Empty;
+        private Geometry _cpuAreaGeometry = Geometry.Empty;
+
+        public Geometry CpuGraphGeometry
         {
-            get => _cpuAreaPoints;
-            private set => SetProperty(ref _cpuAreaPoints, value);
+            get => _cpuGraphGeometry;
+            private set => SetProperty(ref _cpuGraphGeometry, value);
+        }
+
+        public Geometry CpuAreaGeometry
+        {
+            get => _cpuAreaGeometry;
+            private set => SetProperty(ref _cpuAreaGeometry, value);
         }
 
         public PointCollection MemoryAreaPoints
@@ -189,7 +208,7 @@ namespace ProcPilot.Desktop.ViewModels
                     return "N/A";
                 }
 
-                return $"{_memoryHistory.Last():F0}%";
+                return $"{_memoryHistory.Last().Value:F0}%";
             }
         }
 
@@ -312,6 +331,7 @@ namespace ProcPilot.Desktop.ViewModels
                 }
 
                 ProcessesView.Refresh();
+                UpdateMonitoringStatus();
             }
         }
 
@@ -322,8 +342,6 @@ namespace ProcPilot.Desktop.ViewModels
                 SelectedPerformanceMetric = metric;
             }
         }
-
-        public bool ShowSystemProcesses { get; set; } = true;
 
         private void Navigate(string? page)
         {
@@ -346,18 +364,42 @@ namespace ProcPilot.Desktop.ViewModels
                 IsLoading = true;
                 ErrorMessage = string.Empty;
 
-                var snapshots = (await Task.Run(() => _processMonitoringService.GetProcessList()))
-                    .OrderBy(snapshot => snapshot.Name, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(snapshot => snapshot.Pid)
-                    .ToList();
+                var result = await Task.Run(() =>
+                {
+                    var scan = Stopwatch.StartNew();
+                    var snapshots = _processMonitoringService.GetRunningProcess()
+                        .OrderBy(snapshot => snapshot.Name, StringComparer.OrdinalIgnoreCase)
+                        .ThenBy(snapshot => snapshot.Pid)
+                        .ToList();
+                    ProcPilot.Domain.Models.SystemResourceSnapshot? resources = null;
+                    Exception? resourcesError = null;
+                    try
+                    {
+                        resources = _processMonitoringService.GetSystemResources(snapshots);
+                    }
+                    catch (Exception exception)
+                    {
+                        resourcesError = exception;
+                    }
+                    scan.Stop();
+                    return (snapshots, resources, resourcesError, scan.Elapsed);
+                });
 
                 await _dispatcher.InvokeAsync(() =>
                 {
-                    UpdateProcessRows(snapshots, removeMissing: true);
-                    SetProperty(ref _processCount, snapshots.Count, nameof(ProcessCount));
+                    UpdateProcessRows(result.snapshots, removeMissing: true, updateMetrics: true);
+                    SetProperty(ref _processCount, result.snapshots.Count, nameof(ProcessCount));
+                    UpdateMonitoringDiagnostics(result.snapshots, result.Elapsed);
+                    if (result.resources is not null)
+                    {
+                        UpdatePerformanceMetrics(result.resources);
+                    }
+                    if (result.resourcesError is not null)
+                    {
+                        ErrorMessage = $"Unable to load system metrics: {result.resourcesError.Message}";
+                    }
                     LastUpdated = $"Live data refreshed {DateTime.Now:HH:mm:ss}";
                 });
-                _ = RefreshMetricsAsync();
             }
             catch (Exception exception)
             {
@@ -371,37 +413,6 @@ namespace ProcPilot.Desktop.ViewModels
             }
         }
 
-        private async Task RefreshMetricsAsync()
-        {
-            if (!await _metricsRefreshGate.WaitAsync(0))
-            {
-                return;
-            }
-
-            try
-            {
-                var result = await Task.Run(() =>
-                {
-                    var snapshots = _processMonitoringService.GetRunningProcess();
-                    var resources = _processMonitoringService.GetSystemResources();
-                    return (snapshots, resources);
-                });
-                await _dispatcher.InvokeAsync(() =>
-                {
-                    UpdateProcessRows(result.snapshots, removeMissing: false);
-                    UpdatePerformanceMetrics(result.resources);
-                });
-            }
-            catch (Exception exception)
-            {
-                ErrorMessage = $"Unable to load process metrics: {exception.Message}";
-            }
-            finally
-            {
-                _metricsRefreshGate.Release();
-            }
-        }
-
         private void UpdatePerformanceMetrics(ProcPilot.Domain.Models.SystemResourceSnapshot resources)
         {
             // Keep the last known values while the next sampling interval is in progress.
@@ -411,18 +422,14 @@ namespace ProcPilot.Desktop.ViewModels
             {
                 CpuUsage = $"{cpuPercent:F1}%";
                 OnPropertyChanged(nameof(CpuSummary));
-                AddChartSample(_cpuHistory, cpuPercent, CpuChartPoints);
-                CpuAreaPoints = CreateAreaPoints(_cpuHistory);
-                OnPropertyChanged(nameof(CpuChartPoints));
-                OnPropertyChanged(nameof(CpuAreaPoints));
+                AddCpuChartSample(cpuPercent, resources.SampledTimestamp);
             }
 
             if (resources.MemoryTotalMb > 0)
             {
                 MemoryUsage = $"{resources.MemoryUsedMb:N0} / {resources.MemoryTotalMb:N0} MB";
                 var memoryPercent = resources.MemoryUsedMb / resources.MemoryTotalMb * 100;
-                AddChartSample(_memoryHistory, memoryPercent, MemoryChartPoints);
-                MemoryAreaPoints = CreateAreaPoints(_memoryHistory);
+                AddMemoryChartSample(memoryPercent, resources.SampledTimestamp);
                 OnPropertyChanged(nameof(MemorySummary));
                 OnPropertyChanged(nameof(MemoryPercentDisplay));
                 OnPropertyChanged(nameof(MemoryChartPoints));
@@ -430,45 +437,133 @@ namespace ProcPilot.Desktop.ViewModels
             }
         }
 
-        private static void AddChartSample(
-            Queue<double> history,
-            double value,
-            PointCollection points)
+        private void AddCpuChartSample(double value, long sampledTimestamp)
         {
-            if (!double.IsFinite(value))
+            if (!double.IsFinite(value) || sampledTimestamp <= 0)
             {
                 return;
             }
 
-            history.Enqueue(Math.Clamp(value, 0, 100));
-            while (history.Count > ChartSampleCount)
+            _cpuHistory.Enqueue(new TimedChartSample(sampledTimestamp, Math.Clamp(value, 0, 100)));
+            var windowTicks = (long)(CpuChartWindow.TotalSeconds * Stopwatch.Frequency);
+            var cutoff = sampledTimestamp - windowTicks;
+            while (_cpuHistory.Count > 0 && _cpuHistory.Peek().Timestamp < cutoff)
             {
-                history.Dequeue();
+                _cpuHistory.Dequeue();
             }
 
-            points.Clear();
-            var values = history.ToArray();
-            for (var index = 0; index < values.Length; index++)
-            {
-                var x = values.Length == 1
-                    ? ChartWidth
-                    : index * ChartWidth / (values.Length - 1);
-                var y = ChartHeight - values[index] / 100 * ChartHeight;
-                points.Add(new Point(x, y));
-            }
+            var segments = CreateCpuChartSegments(_cpuHistory.ToArray(), sampledTimestamp, windowTicks);
+            CpuGraphGeometry = CreateLineGeometry(segments);
+            CpuAreaGeometry = CreateAreaGeometry(segments);
         }
 
-        private static PointCollection CreateAreaPoints(Queue<double> history)
+        private void AddMemoryChartSample(double value, long sampledTimestamp)
+        {
+            if (!double.IsFinite(value) || sampledTimestamp <= 0)
+            {
+                return;
+            }
+
+            _memoryHistory.Enqueue(new TimedChartSample(sampledTimestamp, Math.Clamp(value, 0, 100)));
+            var windowTicks = (long)(CpuChartWindow.TotalSeconds * Stopwatch.Frequency);
+            var cutoff = sampledTimestamp - windowTicks;
+            while (_memoryHistory.Count > 0 && _memoryHistory.Peek().Timestamp < cutoff)
+            {
+                _memoryHistory.Dequeue();
+            }
+
+            MemoryChartPoints.Clear();
+            foreach (var sample in _memoryHistory)
+            {
+                var xFraction = Math.Clamp((sample.Timestamp - cutoff) / (double)windowTicks, 0, 1);
+                var y = ChartHeight - sample.Value / 100 * ChartHeight;
+                MemoryChartPoints.Add(new Point(xFraction * ChartWidth, y));
+            }
+            MemoryAreaPoints = CreateAreaPoints(MemoryChartPoints);
+        }
+
+        private static List<List<Point>> CreateCpuChartSegments(
+            IReadOnlyList<TimedChartSample> samples,
+            long currentTimestamp,
+            long windowTicks)
+        {
+            var segments = new List<List<Point>>();
+            var gapTicks = (long)(CpuChartGapThreshold.TotalSeconds * Stopwatch.Frequency);
+            var windowStart = currentTimestamp - windowTicks;
+
+            for (var index = 0; index < samples.Count; index++)
+            {
+                var sample = samples[index];
+                if (segments.Count == 0 ||
+                    sample.Timestamp - samples[index - 1].Timestamp > gapTicks)
+                {
+                    segments.Add(new List<Point>());
+                }
+
+                var smoothTotal = sample.Value;
+                var smoothCount = 1;
+                var prior = index - 1;
+                while (prior >= 0 && smoothCount < CpuChartSmoothingSamples &&
+                       samples[prior + 1].Timestamp - samples[prior].Timestamp <= gapTicks)
+                {
+                    smoothTotal += samples[prior].Value;
+                    smoothCount++;
+                    prior--;
+                }
+
+                var xFraction = Math.Clamp((sample.Timestamp - windowStart) / (double)windowTicks, 0, 1);
+                var x = xFraction * ChartWidth;
+                var y = ChartHeight - smoothTotal / smoothCount / 100 * ChartHeight;
+                segments[^1].Add(new Point(x, y));
+            }
+
+            return segments;
+        }
+
+        private static Geometry CreateLineGeometry(IEnumerable<List<Point>> segments)
+        {
+            var geometry = new PathGeometry();
+            foreach (var segment in segments.Where(segment => segment.Count > 0))
+            {
+                var figure = new PathFigure { StartPoint = segment[0], IsClosed = false, IsFilled = false };
+                for (var index = 1; index < segment.Count; index++)
+                {
+                    figure.Segments.Add(new LineSegment(segment[index], isStroked: true));
+                }
+                geometry.Figures.Add(figure);
+            }
+
+            return geometry;
+        }
+
+        private static Geometry CreateAreaGeometry(IEnumerable<List<Point>> segments)
+        {
+            var geometry = new PathGeometry();
+            foreach (var segment in segments.Where(segment => segment.Count > 0))
+            {
+                var figure = new PathFigure
+                {
+                    StartPoint = new Point(segment[0].X, ChartHeight),
+                    IsClosed = true,
+                    IsFilled = true
+                };
+                foreach (var point in segment)
+                {
+                    figure.Segments.Add(new LineSegment(point, isStroked: true));
+                }
+                figure.Segments.Add(new LineSegment(new Point(segment[^1].X, ChartHeight), isStroked: true));
+                geometry.Figures.Add(figure);
+            }
+
+            return geometry;
+        }
+
+        private static PointCollection CreateAreaPoints(PointCollection graphPoints)
         {
             var areaPoints = new PointCollection();
-            var values = history.ToArray();
-            for (var index = 0; index < values.Length; index++)
+            foreach (var point in graphPoints)
             {
-                var x = values.Length == 1
-                    ? ChartWidth
-                    : index * ChartWidth / (values.Length - 1);
-                var y = ChartHeight - values[index] / 100 * ChartHeight;
-                areaPoints.Add(new Point(x, y));
+                areaPoints.Add(point);
             }
 
             if (areaPoints.Count > 0)
@@ -527,7 +622,8 @@ namespace ProcPilot.Desktop.ViewModels
 
         private void UpdateProcessRows(
             IReadOnlyList<ProcPilot.Domain.Models.ProcessSnapshot> snapshots,
-            bool removeMissing)
+            bool removeMissing,
+            bool updateMetrics)
         {
             var snapshotsByPid = snapshots.ToDictionary(snapshot => snapshot.Pid);
 
@@ -537,6 +633,10 @@ namespace ProcPilot.Desktop.ViewModels
                 {
                     if (!snapshotsByPid.ContainsKey(Processes[index].ProcessId))
                     {
+                        if (ReferenceEquals(SelectedProcess, Processes[index]))
+                        {
+                            SelectedProcess = null;
+                        }
                         Processes.RemoveAt(index);
                     }
                 }
@@ -547,7 +647,11 @@ namespace ProcPilot.Desktop.ViewModels
             {
                 if (rowsByPid.TryGetValue(snapshot.Pid, out var row))
                 {
-                    row.Update(snapshot);
+                    row.Update(snapshot, updateMetrics);
+                    if (ReferenceEquals(SelectedProcess, row))
+                    {
+                        NotifySelectedProcessValuesChanged();
+                    }
                 }
                 else if (removeMissing)
                 {
@@ -556,6 +660,35 @@ namespace ProcPilot.Desktop.ViewModels
             }
 
             ProcessesView.Refresh();
+        }
+
+        private void UpdateMonitoringDiagnostics(
+            IReadOnlyList<ProcPilot.Domain.Models.ProcessSnapshot> snapshots,
+            TimeSpan scanDuration)
+        {
+            _namedProcessCount = snapshots.Count(snapshot => !string.IsNullOrWhiteSpace(snapshot.Name));
+            _cpuAvailableProcessCount = snapshots.Count(snapshot => snapshot.CpuPercent.HasValue);
+            _memoryAvailableProcessCount = snapshots.Count(snapshot => snapshot.RamMb.HasValue);
+            _lastScanMilliseconds = scanDuration.TotalMilliseconds;
+            UpdateMonitoringStatus();
+        }
+
+        private void UpdateMonitoringStatus()
+        {
+            var visibleCount = ProcessesView.Cast<ProcessRowViewModel>().Count();
+            MonitoringStatus =
+                $"PID {_processCount} · shown {visibleCount} · name {_namedProcessCount}/{_processCount} · " +
+                $"CPU {_cpuAvailableProcessCount}/{_processCount} · RAM {_memoryAvailableProcessCount}/{_processCount} · " +
+                $"{_lastScanMilliseconds:F0} ms";
+        }
+
+        private void NotifySelectedProcessValuesChanged()
+        {
+            OnPropertyChanged(nameof(SelectedProcessName));
+            OnPropertyChanged(nameof(SelectedProcessPid));
+            OnPropertyChanged(nameof(SelectedProcessCpu));
+            OnPropertyChanged(nameof(SelectedProcessMemory));
+            OnPropertyChanged(nameof(SelectedProcessUptime));
         }
 
         public void Dispose()
@@ -596,6 +729,8 @@ namespace ProcPilot.Desktop.ViewModels
         private string _cpu = "N/A";
         private string _memory = "N/A";
         private string _uptime = "N/A";
+        private DateTime? _startedAt;
+        private bool _hasObservedSnapshot;
 
         public ProcessRowViewModel(ProcPilot.Domain.Models.ProcessSnapshot snapshot)
         {
@@ -604,7 +739,7 @@ namespace ProcPilot.Desktop.ViewModels
             ProcessId = snapshot.Pid;
             IndicatorColor = new SolidColorBrush(Color.FromRgb(91, 108, 255));
             IndicatorColor.Freeze();
-            Update(snapshot);
+            Update(snapshot, updateMetrics: false);
         }
 
         public int ProcessId { get; }
@@ -621,9 +756,21 @@ namespace ProcPilot.Desktop.ViewModels
 
         public Brush IndicatorColor { get; }
 
-        public void Update(ProcPilot.Domain.Models.ProcessSnapshot snapshot)
+        public void Update(ProcPilot.Domain.Models.ProcessSnapshot snapshot, bool updateMetrics)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
+
+            if (_hasObservedSnapshot && snapshot.StartedAt is DateTime startedAt && _startedAt != startedAt)
+            {
+                SetProperty(ref _name, $"Unknown (PID {snapshot.Pid})", nameof(Name));
+                SetProperty(ref _cpu, "N/A", nameof(Cpu));
+                SetProperty(ref _memory, "N/A", nameof(Memory));
+                SetProperty(ref _uptime, "N/A", nameof(Uptime));
+            }
+
+            if (snapshot.StartedAt is DateTime observedStart)
+                _startedAt = observedStart;
+            _hasObservedSnapshot = true;
 
             if (!string.IsNullOrWhiteSpace(snapshot.Name))
                 SetProperty(ref _name, snapshot.Name);
@@ -631,23 +778,14 @@ namespace ProcPilot.Desktop.ViewModels
                 SetProperty(ref _name, $"Unknown (PID {snapshot.Pid})");
             SetProperty(ref _pid, snapshot.Pid.ToString());
 
-            // A process sample can temporarily omit CPU, memory, or start-time data
-            // (for example for protected processes). Preserve the previous value until
-            // a new valid sample arrives instead of flashing N/A in the grid.
-            if (snapshot.CpuPercent is double cpu)
+            if (!updateMetrics)
             {
-                SetProperty(ref _cpu, $"{cpu:F1}%");
+                return;
             }
 
-            if (snapshot.RamMb is double memory)
-            {
-                SetProperty(ref _memory, $"{memory:N1} MB");
-            }
-
-            if (snapshot.Uptime is TimeSpan uptime)
-            {
-                SetProperty(ref _uptime, FormatUptime(uptime));
-            }
+            SetProperty(ref _cpu, snapshot.CpuPercent is double cpu ? $"{cpu:F1}%" : "N/A", nameof(Cpu));
+            SetProperty(ref _memory, snapshot.RamMb is double memory ? $"{memory:N1} MB" : "N/A", nameof(Memory));
+            SetProperty(ref _uptime, snapshot.Uptime is TimeSpan uptime ? FormatUptime(uptime) : "N/A", nameof(Uptime));
         }
 
         private static string FormatUptime(TimeSpan uptime)

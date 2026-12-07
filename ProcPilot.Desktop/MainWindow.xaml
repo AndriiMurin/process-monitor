@@ -435,7 +435,7 @@
                                 </DataGrid>
                                 <Grid Grid.Row="2" Margin="10,0">
                                     <TextBlock
-                                        Text="{Binding ProcessCount, StringFormat=Showing all {0} processes}"
+                                        Text="{Binding MonitoringStatus}"
                                         Foreground="#8EA4B9"
                                         FontSize="10"
                                         VerticalAlignment="Center" />
@@ -524,8 +524,8 @@
                                                 <Canvas Width="800" Height="300">
                                                     <Line X1="0" Y1="0" X2="800" Y2="0" Stroke="#303030" /><Line X1="0" Y1="60" X2="800" Y2="60" Stroke="#303030" /><Line X1="0" Y1="120" X2="800" Y2="120" Stroke="#303030" /><Line X1="0" Y1="180" X2="800" Y2="180" Stroke="#303030" /><Line X1="0" Y1="240" X2="800" Y2="240" Stroke="#303030" /><Line X1="0" Y1="299" X2="800" Y2="299" Stroke="#303030" />
                                                     <Line X1="80" Y1="0" X2="80" Y2="300" Stroke="#292929" /><Line X1="160" Y1="0" X2="160" Y2="300" Stroke="#292929" /><Line X1="240" Y1="0" X2="240" Y2="300" Stroke="#292929" /><Line X1="320" Y1="0" X2="320" Y2="300" Stroke="#292929" /><Line X1="400" Y1="0" X2="400" Y2="300" Stroke="#292929" /><Line X1="480" Y1="0" X2="480" Y2="300" Stroke="#292929" /><Line X1="560" Y1="0" X2="560" Y2="300" Stroke="#292929" /><Line X1="640" Y1="0" X2="640" Y2="300" Stroke="#292929" /><Line X1="720" Y1="0" X2="720" Y2="300" Stroke="#292929" />
-                                                    <Polygon Points="{Binding CpuAreaPoints}" Fill="#5C2C7890" StrokeThickness="0" Panel.ZIndex="1" />
-                                                    <Polyline x:Name="CpuGraph" Stroke="#35B7E8" StrokeThickness="2" StrokeLineJoin="Round" Panel.ZIndex="2" />
+                                                    <Path Data="{Binding CpuAreaGeometry}" Width="800" Height="300" Stretch="None" Fill="#5C2C7890" StrokeThickness="0" Panel.ZIndex="1" />
+                                                    <Path Data="{Binding CpuGraphGeometry}" Width="800" Height="300" Stretch="None" Stroke="#35B7E8" StrokeThickness="2" StrokeLineJoin="Round" Panel.ZIndex="2" />
                                                 </Canvas>
                                             </Grid>
                                         </Viewbox>
@@ -549,7 +549,7 @@
                                             <TextBlock Grid.Row="2" Text="0%" Foreground="#B8B8B8" FontSize="10" HorizontalAlignment="Right" />
                                         </Grid>
                                     </Grid>
-                                    <Grid Grid.Row="2" Margin="0,8,0,0"><TextBlock Text="60 seconds" Foreground="#9B9B9B" FontSize="10" /><TextBlock Text="0" Foreground="#9B9B9B" FontSize="10" HorizontalAlignment="Right" /></Grid>
+                                    <Grid Grid.Row="2" Margin="0,8,0,0"><TextBlock Text="60-second window · CPU trend smoothed" Foreground="#9B9B9B" FontSize="10" /><TextBlock Text="0" Foreground="#9B9B9B" FontSize="10" HorizontalAlignment="Right" /></Grid>
                                 </Grid>
                             </Border>
                         </Grid>
@@ -561,7 +561,7 @@
                                 <TextBlock Text="Settings" Foreground="#F2F6F9" FontSize="19" />
                                 <TextBlock Text="Customize monitoring preferences." Foreground="#B9CBD8" FontSize="12" Margin="0,6,0,24" />
                                 <CheckBox Content="Enable automatic refresh" IsChecked="{Binding IsAutoRefreshEnabled, Mode=TwoWay}" Foreground="#EEF5FA" Margin="0,0,0,15" />
-                                <CheckBox Content="Show system processes" IsChecked="{Binding ShowSystemProcesses, Mode=TwoWay}" Foreground="#EEF5FA" Margin="0,0,0,25" />
+                                <TextBlock Text="Process visibility follows Windows permissions. Restricted processes can show limited details." Foreground="#B9CBD8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,25" />
                                 <Button Command="{Binding SaveSettingsCommand}" Content="Save settings" Width="125" HorizontalAlignment="Left" Background="#42D4E8" Foreground="#163D58" BorderThickness="0" Padding="12,8" Cursor="Hand" />
                             </StackPanel>
                         </Border>

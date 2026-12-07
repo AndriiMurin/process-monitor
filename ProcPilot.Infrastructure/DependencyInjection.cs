@@ -17,6 +17,9 @@ public static class DependencyInjection
         services.AddSingleton<IProcessMonitoringService, ProcessMonitoringService>();
         services.AddSingleton<IProcessEventDetector, ProcessEventDetector>();
         services.AddSingleton<IProcessHistoryCoordinator, ProcessHistoryCoordinator>();
+        services.AddSingleton<IProcessEventHandler>(provider => provider.GetRequiredService<IProcessHistoryCoordinator>());
+        services.AddSingleton<IProcessEventDispatcher, ProcessEventDispatcher>();
+        services.AddSingleton<IProcessEventCoordinator, ProcessEventCoordinator>();
         services.AddSingleton<IProcessControlService, ProcessControlService>();
         services.AddScoped<IBlockedProcessService, BlockedProcessService>();
 

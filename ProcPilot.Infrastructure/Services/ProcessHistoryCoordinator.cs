@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,9 +6,9 @@ using ProcPilot.Domain.Models;
 
 namespace ProcPilot.Infrastructure.Services;
 
-/// <summary>One coordinator owns the detector and retries pending writes for this application session.</summary>
+/// <summary>Receives shared events and retries pending history writes for this application session.</summary>
 public sealed class ProcessHistoryCoordinator(
-    IProcessEventDetector detector, IServiceScopeFactory scopes) : IProcessHistoryCoordinator
+    IServiceScopeFactory scopes) : IProcessHistoryCoordinator
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<Guid, PendingExecution> _executions = new();
@@ -18,32 +17,26 @@ public sealed class ProcessHistoryCoordinator(
     public string? LastError => Volatile.Read(ref _lastError);
     public int PendingWriteCount => Volatile.Read(ref _pendingWriteCount);
 
-    public async Task PollAsync(CancellationToken cancellationToken = default)
+    public Task FlushAsync(CancellationToken cancellationToken = default) => HandleAsync([], cancellationToken);
+
+    public async Task HandleAsync(IReadOnlyList<ProcessEvent> events, CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var errors = new List<string>();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try
+            foreach (var processEvent in events)
             {
-                foreach (var processEvent in detector.Sample())
+                if (processEvent.Type == ProcessEventType.Started)
                 {
-                    if (processEvent.Type == ProcessEventType.Started)
-                    {
-                        _executions.TryAdd(processEvent.InstanceId, new PendingExecution(processEvent));
-                    }
-                    else if (_executions.TryGetValue(processEvent.InstanceId, out var execution))
-                    {
-                        execution.EndedAt ??= processEvent.OccurredAt;
-                    }
-                    // Exits of processes present in the initial baseline have no
-                    // corresponding recorded start and must not create fabricated runs.
+                    _executions.TryAdd(processEvent.InstanceId, new PendingExecution(processEvent));
                 }
-            }
-            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException)
-            {
-                errors.Add($"Unable to sample processes: {ex.Message}");
+                else if (_executions.TryGetValue(processEvent.InstanceId, out var execution))
+                {
+                    execution.EndedAt ??= processEvent.OccurredAt;
+                }
+                // Baseline exits have no recorded start and must not fabricate runs.
             }
 
             foreach (var (instanceId, pending) in _executions.ToArray())

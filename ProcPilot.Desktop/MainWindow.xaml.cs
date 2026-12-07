@@ -17,7 +17,6 @@ namespace ProcPilot.Desktop
             InitializeComponent();
             var viewModel = new MainWindowViewModel(processMonitoringService, history);
             DataContext = viewModel;
-            CpuGraph.Points = viewModel.CpuChartPoints;
             MemoryGraph.Points = viewModel.MemoryChartPoints;
         }
 

@@ -114,6 +114,7 @@ public class ProcessEventDetectorTests
         public IReadOnlyList<ProcessSnapshot> GetProcessList() => Fail ? throw new InvalidOperationException() : Processes;
         public IReadOnlyList<ProcessSnapshot> GetRunningProcess() => throw new NotSupportedException();
         public SystemResourceSnapshot GetSystemResources() => throw new NotSupportedException();
+        public SystemResourceSnapshot GetSystemResources(IReadOnlyList<ProcessSnapshot> processes) => throw new NotSupportedException();
         public void TerminateProcess(int processId) => throw new NotSupportedException();
         public void StartProcess(string fileNameOrPath) => throw new NotSupportedException();
     }
