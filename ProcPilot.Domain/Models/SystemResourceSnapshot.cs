@@ -2,6 +2,10 @@ namespace ProcPilot.Domain.Models;
 
 public sealed class SystemResourceSnapshot
 {
+    public DateTime SampledAtUtc { get; init; }
+
+    public long SampledTimestamp { get; init; }
+
     public double? CpuPercent { get; init; }
 
     public double MemoryUsedMb { get; init; }
