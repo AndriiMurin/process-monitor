@@ -214,6 +214,10 @@ public class ProcessEventDistributionTests
 
     private sealed class ControlledMonitoring : IProcessMonitoringService
     {
+        public SystemResourceSnapshot GetSystemResources(IReadOnlyList<ProcessSnapshot> processes)
+        {
+            return GetSystemResources();
+        }
         public IReadOnlyList<ProcessSnapshot> Processes { get; set; } = [];
         public int ScanCount { get; private set; }
         public IReadOnlyList<ProcessSnapshot> GetProcessList() { ScanCount++; return Processes; }
