@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ProcPilot.Infrastructure;
 using ProcPilot.Infrastructure.Database;
 using ProcPilot.Desktop.ViewModels;
+using ProcPilot.Desktop.Notifications;
 using ProcPilot.Application.Interfaces;
 using System.Diagnostics;
 
@@ -24,6 +25,9 @@ namespace ProcPilot.Desktop
 
             var services = new ServiceCollection();
             services.AddInfrastructure();
+            services.AddSingleton<NotificationSettingsStore>();
+            services.AddSingleton<ProcessNotificationService>();
+            services.AddSingleton<IProcessEventHandler>(provider => provider.GetRequiredService<ProcessNotificationService>());
             services.AddTransient<MainWindow>();
             services.AddTransient<HistoryViewModel>();
 
