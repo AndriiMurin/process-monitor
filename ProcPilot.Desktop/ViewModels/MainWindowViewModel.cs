@@ -8,8 +8,11 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using ProcPilot.Domain.Models;
 using ProcPilot.Application.Interfaces;
 using ProcPilot.Desktop.Infrastructure;
+using ProcPilot.Desktop.Notifications;
 
 namespace ProcPilot.Desktop.ViewModels
 {
@@ -22,6 +25,9 @@ namespace ProcPilot.Desktop.ViewModels
         private bool _isLoading;
         private bool _isAutoRefreshEnabled = true;
         private string _processFilterText = string.Empty;
+        private string _processSortMode = "CPU";
+        private string _notificationRuleProcessName = string.Empty;
+        private bool _notificationsEnabled;
         private string _monitoringStatus = "Waiting for first sample";
         private string _startProcessPath = string.Empty;
         private ProcessRowViewModel? _selectedProcess;
@@ -38,18 +44,35 @@ namespace ProcPilot.Desktop.ViewModels
         private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
         private readonly Queue<TimedChartSample> _cpuHistory = new();
         private readonly Queue<TimedChartSample> _memoryHistory = new();
+        private readonly Dictionary<int, ProcessCpuMeasurement> _fallbackCpuMeasurements = new();
+        private readonly ProcessNotificationService _processNotificationService;
+        private readonly IBlockedProcessService _blockedProcessService;
+        private string _blockedProcessName = string.Empty;
+        private string _blockedProcessFilterText = string.Empty;
+        private string _blocklistStatus = string.Empty;
+        private bool _isBlocklistLoading;
         private static readonly TimeSpan CpuChartWindow = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan CpuChartGapThreshold = TimeSpan.FromSeconds(2.5);
         private const int CpuChartSmoothingSamples = 3;
         private const double ChartWidth = 800;
         private const double ChartHeight = 300;
+        private const uint ProcessQueryLimitedInformation = 0x1000;
         private readonly record struct TimedChartSample(long Timestamp, double Value);
+        private readonly record struct ProcessCpuMeasurement(DateTime? StartTime, TimeSpan TotalProcessorTime, long SampledTimestamp);
 
-        public MainWindowViewModel(IProcessMonitoringService processMonitoringService, HistoryViewModel history)
+        public MainWindowViewModel(
+            IProcessMonitoringService processMonitoringService,
+            HistoryViewModel history,
+            ProcessNotificationService processNotificationService,
+            IBlockedProcessService blockedProcessService)
         {
             ArgumentNullException.ThrowIfNull(processMonitoringService);
+            ArgumentNullException.ThrowIfNull(processNotificationService);
+            ArgumentNullException.ThrowIfNull(blockedProcessService);
 
             _processMonitoringService = processMonitoringService;
+            _processNotificationService = processNotificationService;
+            _blockedProcessService = blockedProcessService;
             Themes = new ObservableCollection<ThemeOption>
             {
                 ThemeOption.Create("Indigo Night", "#5B6CFF", "#172033", "#202B43"),
@@ -64,8 +87,9 @@ namespace ProcPilot.Desktop.ViewModels
             Processes = new ObservableCollection<ProcessRowViewModel>();
             ProcessesView = CollectionViewSource.GetDefaultView(Processes);
             ProcessesView.Filter = FilterProcess;
-            ProcessesView.SortDescriptions.Add(new SortDescription(nameof(ProcessRowViewModel.Name), ListSortDirection.Ascending));
-            ProcessesView.SortDescriptions.Add(new SortDescription(nameof(ProcessRowViewModel.ProcessId), ListSortDirection.Ascending));
+            ApplyProcessSort();
+            BlockedProcessesView = CollectionViewSource.GetDefaultView(BlockedProcesses);
+            BlockedProcessesView.Filter = FilterBlockedProcess;
 
             NavigateCommand = new RelayCommand(parameter => Navigate(parameter as string));
             RefreshCommand = new RelayCommand(_ => _ = RefreshAsync());
@@ -73,6 +97,20 @@ namespace ProcPilot.Desktop.ViewModels
             TerminateProcessCommand = new RelayCommand(_ => _ = TerminateSelectedProcessAsync(), _ => SelectedProcess is not null);
             StartProcessCommand = new RelayCommand(_ => StartProcess());
             SelectPerformanceCommand = new RelayCommand(parameter => SelectPerformance(parameter as string));
+            AddNotificationRuleCommand = new RelayCommand(_ => AddNotificationRule(), _ => !string.IsNullOrWhiteSpace(NotificationRuleProcessName));
+            RemoveNotificationRuleCommand = new RelayCommand(parameter => RemoveNotificationRule(parameter));
+            DismissNotificationCommand = new RelayCommand(parameter => DismissNotification(parameter));
+            AddBlockedProcessCommand = new RelayCommand(_ => _ = AddBlockedProcessAsync(), _ => CanAddBlockedProcess);
+            RemoveBlockedProcessCommand = new RelayCommand(parameter => _ = RemoveBlockedProcessAsync(parameter));
+            ToggleBlockedProcessCommand = new RelayCommand(parameter => _ = ToggleBlockedProcessAsync(parameter));
+
+            NotificationsEnabled = processNotificationService.IsEnabled;
+            foreach (var rule in processNotificationService.GetRules())
+            {
+                NotificationRules.Add(new NotificationRuleViewModel(rule, processNotificationService));
+            }
+            processNotificationService.NotificationRaised += ProcessNotificationService_NotificationRaised;
+            _ = LoadBlockedProcessesAsync();
 
             _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _refreshTimer.Tick += RefreshTimer_Tick;
@@ -90,6 +128,8 @@ namespace ProcPilot.Desktop.ViewModels
         public ObservableCollection<ProcessRowViewModel> Processes { get; }
 
         public ICollectionView ProcessesView { get; }
+
+        public IReadOnlyList<string> ProcessSortOptions { get; } = new[] { "CPU", "Memory" };
 
         public int ProcessCount => _processCount;
 
@@ -167,6 +207,106 @@ namespace ProcPilot.Desktop.ViewModels
         public ICommand StartProcessCommand { get; }
 
         public ICommand SelectPerformanceCommand { get; }
+
+        public ICommand AddNotificationRuleCommand { get; }
+
+        public ICommand RemoveNotificationRuleCommand { get; }
+
+        public ICommand DismissNotificationCommand { get; }
+
+        public ICommand AddBlockedProcessCommand { get; }
+
+        public ICommand RemoveBlockedProcessCommand { get; }
+
+        public ICommand ToggleBlockedProcessCommand { get; }
+
+        public ObservableCollection<NotificationRuleViewModel> NotificationRules { get; } = new();
+
+        public ObservableCollection<NotificationToastViewModel> Notifications { get; } = new();
+
+        public ObservableCollection<BlockedProcessRowViewModel> BlockedProcesses { get; } = new();
+
+        public ICollectionView BlockedProcessesView { get; private set; } = null!;
+
+        public string BlockedProcessName
+        {
+            get => _blockedProcessName;
+            set
+            {
+                if (!SetProperty(ref _blockedProcessName, value))
+                {
+                    return;
+                }
+
+                OnPropertyChanged(nameof(CanAddBlockedProcess));
+                (AddBlockedProcessCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            }
+        }
+
+        public string BlockedProcessFilterText
+        {
+            get => _blockedProcessFilterText;
+            set
+            {
+                if (!SetProperty(ref _blockedProcessFilterText, value))
+                {
+                    return;
+                }
+
+                BlockedProcessesView.Refresh();
+            }
+        }
+
+        public bool CanAddBlockedProcess => !IsBlocklistLoading && !string.IsNullOrWhiteSpace(BlockedProcessName);
+
+        public bool IsBlocklistLoading
+        {
+            get => _isBlocklistLoading;
+            private set
+            {
+                if (!SetProperty(ref _isBlocklistLoading, value))
+                {
+                    return;
+                }
+
+                OnPropertyChanged(nameof(CanAddBlockedProcess));
+                (AddBlockedProcessCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            }
+        }
+
+        public string BlocklistStatus
+        {
+            get => _blocklistStatus;
+            private set => SetProperty(ref _blocklistStatus, value);
+        }
+
+        public bool NotificationsEnabled
+        {
+            get => _notificationsEnabled;
+            set
+            {
+                if (!SetProperty(ref _notificationsEnabled, value))
+                {
+                    return;
+                }
+
+                _processNotificationService.SetEnabled(value);
+            }
+        }
+
+        public string NotificationRuleProcessName
+        {
+            get => _notificationRuleProcessName;
+            set
+            {
+                if (!SetProperty(ref _notificationRuleProcessName, value))
+                {
+                    return;
+                }
+
+                (AddNotificationRuleCommand as RelayCommand)?.RaiseCanExecuteChanged();
+            }
+        }
 
         public string SelectedPerformanceMetric
         {
@@ -265,6 +405,7 @@ namespace ProcPilot.Desktop.ViewModels
                 OnPropertyChanged(nameof(IsPerformance));
                 OnPropertyChanged(nameof(IsSettings));
                 OnPropertyChanged(nameof(IsHistory));
+                OnPropertyChanged(nameof(IsBlocklist));
                 OnPropertyChanged(nameof(PageTitle));
                 OnPropertyChanged(nameof(PageSubtitle));
             }
@@ -280,6 +421,8 @@ namespace ProcPilot.Desktop.ViewModels
 
         public bool IsHistory => CurrentPage == "History";
 
+        public bool IsBlocklist => CurrentPage == "Blocklist";
+
         public string PageTitle => CurrentPage;
 
         public string PageSubtitle => CurrentPage switch
@@ -288,6 +431,7 @@ namespace ProcPilot.Desktop.ViewModels
             "Performance" => "Review live CPU and memory usage",
             "Settings" => "Customize the appearance of your dashboard",
             "History" => "Review completed process runs",
+            "Blocklist" => "Manage processes that should be blocked",
             _ => "Monitor your system resources in real time"
         };
 
@@ -335,6 +479,32 @@ namespace ProcPilot.Desktop.ViewModels
             }
         }
 
+        public string ProcessSortMode
+        {
+            get => _processSortMode;
+            set
+            {
+                if (value is not ("CPU" or "Memory") || !SetProperty(ref _processSortMode, value))
+                {
+                    return;
+                }
+
+                ApplyProcessSort();
+            }
+        }
+
+        private void ApplyProcessSort()
+        {
+            ProcessesView.SortDescriptions.Clear();
+            ProcessesView.SortDescriptions.Add(new SortDescription(
+                ProcessSortMode == "Memory"
+                    ? nameof(ProcessRowViewModel.MemorySortValue)
+                    : nameof(ProcessRowViewModel.CpuSortValue),
+                ListSortDirection.Descending));
+            ProcessesView.SortDescriptions.Add(new SortDescription(nameof(ProcessRowViewModel.Name), ListSortDirection.Ascending));
+            ProcessesView.SortDescriptions.Add(new SortDescription(nameof(ProcessRowViewModel.ProcessId), ListSortDirection.Ascending));
+        }
+
         private void SelectPerformance(string? metric)
         {
             if (metric is "CPU" or "Memory")
@@ -343,13 +513,189 @@ namespace ProcPilot.Desktop.ViewModels
             }
         }
 
+        private void AddNotificationRule()
+        {
+            var rule = _processNotificationService.AddRule(NotificationRuleProcessName);
+            if (rule is null)
+            {
+                ErrorMessage = _processNotificationService.LastError ?? "This process notification rule already exists or is invalid.";
+                return;
+            }
+
+            NotificationRules.Add(new NotificationRuleViewModel(rule, _processNotificationService));
+            NotificationRuleProcessName = string.Empty;
+        }
+
+        private void RemoveNotificationRule(object? parameter)
+        {
+            if (parameter is not NotificationRuleViewModel rule || !_processNotificationService.RemoveRule(rule.Id))
+            {
+                return;
+            }
+
+            NotificationRules.Remove(rule);
+        }
+
+        private void DismissNotification(object? parameter)
+        {
+            if (parameter is NotificationToastViewModel notification)
+            {
+                Notifications.Remove(notification);
+            }
+        }
+
+        private void ProcessNotificationService_NotificationRaised(object? sender, ProcessNotification notification)
+        {
+            _dispatcher.BeginInvoke(() =>
+            {
+                var toast = new NotificationToastViewModel(notification);
+                Notifications.Insert(0, toast);
+                while (Notifications.Count > 5)
+                {
+                    Notifications.RemoveAt(Notifications.Count - 1);
+                }
+
+                _ = RemoveNotificationAfterDelayAsync(toast);
+            });
+        }
+
+        private async Task RemoveNotificationAfterDelayAsync(NotificationToastViewModel notification)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            await _dispatcher.InvokeAsync(() => Notifications.Remove(notification));
+        }
+
         private void Navigate(string? page)
         {
-            if (page is "Dashboard" or "Processes" or "Performance" or "Settings" or "History")
+            if (page is "Dashboard" or "Processes" or "Performance" or "Settings" or "History" or "Blocklist")
             {
                 CurrentPage = page;
                 if (IsHistory) _ = History.RefreshAsync();
             }
+        }
+
+        private bool FilterBlockedProcess(object item)
+        {
+            return item is BlockedProcessRowViewModel process
+                && (string.IsNullOrWhiteSpace(BlockedProcessFilterText)
+                    || process.ProcessName.Contains(BlockedProcessFilterText, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private async Task LoadBlockedProcessesAsync()
+        {
+            IsBlocklistLoading = true;
+            BlocklistStatus = "Loading blocked processes...";
+            try
+            {
+                var blockedProcesses = await _blockedProcessService.GetAllAsync();
+                BlockedProcesses.Clear();
+                foreach (var blockedProcess in blockedProcesses)
+                {
+                    BlockedProcesses.Add(CreateBlockedProcessRow(blockedProcess));
+                }
+
+                BlocklistStatus = BlockedProcesses.Count == 0
+                    ? "No blocked processes configured."
+                    : $"{BlockedProcesses.Count} blocked process rule(s)";
+            }
+            catch (Exception exception)
+            {
+                BlocklistStatus = $"Unable to load blocked processes: {exception.Message}";
+            }
+            finally
+            {
+                IsBlocklistLoading = false;
+            }
+        }
+
+        private async Task AddBlockedProcessAsync()
+        {
+            var processName = BlockedProcessName.Trim();
+            if (processName.Length == 0)
+            {
+                BlocklistStatus = "Enter a process executable name, for example notepad.exe.";
+                return;
+            }
+
+            IsBlocklistLoading = true;
+            try
+            {
+                var blockedProcess = await _blockedProcessService.AddAsync(processName);
+                BlockedProcesses.Add(CreateBlockedProcessRow(blockedProcess));
+                BlockedProcessName = string.Empty;
+                BlocklistStatus = $"Added {blockedProcess.ProcessName}.";
+            }
+            catch (Exception exception)
+            {
+                BlocklistStatus = exception.Message;
+            }
+            finally
+            {
+                IsBlocklistLoading = false;
+            }
+        }
+
+        private async Task ToggleBlockedProcessAsync(object? parameter)
+        {
+            if (parameter is not BlockedProcessRowViewModel process || process.IsBusy)
+            {
+                return;
+            }
+
+            try
+            {
+                await process.SetEnabledAsync(!process.IsEnabled);
+                BlocklistStatus = $"{process.ProcessName} is {(process.IsEnabled ? "enabled" : "disabled")}.";
+            }
+            catch (Exception exception)
+            {
+                BlocklistStatus = exception.Message;
+            }
+        }
+
+        private async Task RemoveBlockedProcessAsync(object? parameter)
+        {
+            if (parameter is not BlockedProcessRowViewModel process)
+            {
+                return;
+            }
+
+            var result = MessageBox.Show(
+                $"Remove '{process.ProcessName}' from the blocked process list?",
+                "Remove blocked process",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (result != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            IsBlocklistLoading = true;
+            try
+            {
+                if (await _blockedProcessService.RemoveAsync(process.Id))
+                {
+                    BlockedProcesses.Remove(process);
+                    BlocklistStatus = $"Removed {process.ProcessName}.";
+                }
+            }
+            catch (Exception exception)
+            {
+                BlocklistStatus = exception.Message;
+            }
+            finally
+            {
+                IsBlocklistLoading = false;
+            }
+        }
+
+        private BlockedProcessRowViewModel CreateBlockedProcessRow(BlockedProcess blockedProcess)
+        {
+            return new BlockedProcessRowViewModel(
+                blockedProcess.Id,
+                blockedProcess.ProcessName,
+                blockedProcess.IsEnabled,
+                _blockedProcessService);
         }
 
         private async Task RefreshAsync()
@@ -371,12 +717,14 @@ namespace ProcPilot.Desktop.ViewModels
                         .OrderBy(snapshot => snapshot.Name, StringComparer.OrdinalIgnoreCase)
                         .ThenBy(snapshot => snapshot.Pid)
                         .ToList();
+                    PopulateMissingProcessCpuPercentages(snapshots);
                     ProcPilot.Domain.Models.SystemResourceSnapshot? resources = null;
                     Exception? resourcesError = null;
                     try
                     {
                         resources = _processMonitoringService.GetSystemResources(snapshots);
                     }
+
                     catch (Exception exception)
                     {
                         resourcesError = exception;
@@ -413,6 +761,87 @@ namespace ProcPilot.Desktop.ViewModels
             }
         }
 
+        private void PopulateMissingProcessCpuPercentages(IReadOnlyList<ProcPilot.Domain.Models.ProcessSnapshot> snapshots)
+        {
+            var currentMeasurements = new Dictionary<int, ProcessCpuMeasurement>();
+            var sampledTimestamp = Stopwatch.GetTimestamp();
+
+            foreach (var snapshot in snapshots)
+            {
+                try
+                {
+                    if (!TryReadProcessCpu(snapshot.Pid, out var startTime, out var totalProcessorTime))
+                    {
+                        continue;
+                    }
+
+                    var measurement = new ProcessCpuMeasurement(startTime, totalProcessorTime, sampledTimestamp);
+
+                    if (!snapshot.CpuPercent.HasValue &&
+                        _fallbackCpuMeasurements.TryGetValue(snapshot.Pid, out var previous) &&
+                        previous.StartTime == startTime)
+                    {
+                        var elapsed = Stopwatch.GetElapsedTime(previous.SampledTimestamp, sampledTimestamp);
+                        var processorMilliseconds = (totalProcessorTime - previous.TotalProcessorTime).TotalMilliseconds;
+                        var percent = processorMilliseconds / elapsed.TotalMilliseconds / Environment.ProcessorCount * 100;
+                        if (double.IsFinite(percent))
+                        {
+                            snapshot.CpuPercent = Math.Clamp(percent, 0, 100);
+                        }
+                    }
+
+                    currentMeasurements[snapshot.Pid] = measurement;
+                }
+                catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+                {
+                }
+            }
+
+            _fallbackCpuMeasurements.Clear();
+            foreach (var measurement in currentMeasurements)
+            {
+                _fallbackCpuMeasurements[measurement.Key] = measurement.Value;
+            }
+        }
+
+        private static bool TryReadProcessCpu(int processId, out DateTime startTime, out TimeSpan totalProcessorTime)
+        {
+            startTime = default;
+            totalProcessorTime = default;
+            var processHandle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+            if (processHandle == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (!GetProcessTimes(processHandle, out var creationTime, out _, out var kernelTime, out var userTime))
+                {
+                    return false;
+                }
+
+                var kernelTicks = kernelTime.ToInt64();
+                var userTicks = userTime.ToInt64();
+                if (kernelTicks < 0 || userTicks < 0)
+                {
+                    return false;
+                }
+
+                startTime = DateTime.FromFileTimeUtc(creationTime.ToInt64());
+                totalProcessorTime = TimeSpan.FromTicks(kernelTicks + userTicks);
+                return true;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return false;
+            }
+            finally
+            {
+                CloseHandle(processHandle);
+            }
+        }
+
         private void UpdatePerformanceMetrics(ProcPilot.Domain.Models.SystemResourceSnapshot resources)
         {
             // Keep the last known values while the next sampling interval is in progress.
@@ -420,7 +849,7 @@ namespace ProcPilot.Desktop.ViewModels
             // previously displayed value with N/A when that happens on a later refresh.
             if (resources.CpuPercent is double cpuPercent)
             {
-                CpuUsage = $"{cpuPercent:F1}%";
+                CpuUsage = $"{cpuPercent:F2}%";
                 OnPropertyChanged(nameof(CpuSummary));
                 AddCpuChartSample(cpuPercent, resources.SampledTimestamp);
             }
@@ -693,6 +1122,7 @@ namespace ProcPilot.Desktop.ViewModels
 
         public void Dispose()
         {
+            _processNotificationService.NotificationRaised -= ProcessNotificationService_NotificationRaised;
             _refreshTimer.Stop();
             _refreshTimer.Tick -= RefreshTimer_Tick;
             History.Dispose();
@@ -720,6 +1150,31 @@ namespace ProcPilot.Desktop.ViewModels
                 ? "Settings saved locally"
                 : "Settings saved locally (auto-refresh off)";
         }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetProcessTimes(
+            IntPtr processHandle,
+            out NativeFileTime creationTime,
+            out NativeFileTime exitTime,
+            out NativeFileTime kernelTime,
+            out NativeFileTime userTime);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeFileTime
+        {
+            public uint LowDateTime;
+            public uint HighDateTime;
+
+            public long ToInt64() => ((long)HighDateTime << 32) | LowDateTime;
+        }
     }
 
     public sealed class ProcessRowViewModel : ViewModelBase
@@ -729,6 +1184,8 @@ namespace ProcPilot.Desktop.ViewModels
         private string _cpu = "N/A";
         private string _memory = "N/A";
         private string _uptime = "N/A";
+        private double _cpuSortValue = double.MinValue;
+        private double _memorySortValue = double.MinValue;
         private DateTime? _startedAt;
         private bool _hasObservedSnapshot;
 
@@ -754,6 +1211,10 @@ namespace ProcPilot.Desktop.ViewModels
 
         public string Uptime => _uptime;
 
+        public double CpuSortValue => _cpuSortValue;
+
+        public double MemorySortValue => _memorySortValue;
+
         public Brush IndicatorColor { get; }
 
         public void Update(ProcPilot.Domain.Models.ProcessSnapshot snapshot, bool updateMetrics)
@@ -772,6 +1233,9 @@ namespace ProcPilot.Desktop.ViewModels
                 _startedAt = observedStart;
             _hasObservedSnapshot = true;
 
+            SetProperty(ref _cpuSortValue, ToSortValue(snapshot.CpuPercent), nameof(CpuSortValue));
+            SetProperty(ref _memorySortValue, ToSortValue(snapshot.RamMb), nameof(MemorySortValue));
+
             if (!string.IsNullOrWhiteSpace(snapshot.Name))
                 SetProperty(ref _name, snapshot.Name);
             else if (string.IsNullOrWhiteSpace(_name))
@@ -783,9 +1247,14 @@ namespace ProcPilot.Desktop.ViewModels
                 return;
             }
 
-            SetProperty(ref _cpu, snapshot.CpuPercent is double cpu ? $"{cpu:F1}%" : "N/A", nameof(Cpu));
+            SetProperty(ref _cpu, snapshot.CpuPercent is double cpu ? FormatCpuPercent(cpu) : "N/A", nameof(Cpu));
             SetProperty(ref _memory, snapshot.RamMb is double memory ? $"{memory:N1} MB" : "N/A", nameof(Memory));
             SetProperty(ref _uptime, snapshot.Uptime is TimeSpan uptime ? FormatUptime(uptime) : "N/A", nameof(Uptime));
+        }
+
+        private static string FormatCpuPercent(double value)
+        {
+            return $"{value:F2}%";
         }
 
         private static string FormatUptime(TimeSpan uptime)
@@ -793,6 +1262,11 @@ namespace ProcPilot.Desktop.ViewModels
             return uptime.TotalDays >= 1
                 ? $"{uptime.Days}d {uptime.Hours}h"
                 : $"{uptime.Hours}h {uptime.Minutes}m";
+        }
+
+        private static double ToSortValue(double? value)
+        {
+            return value is double numeric && double.IsFinite(numeric) ? numeric : double.MinValue;
         }
     }
 

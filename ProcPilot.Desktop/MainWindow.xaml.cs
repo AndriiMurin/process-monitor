@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using ProcPilot.Application.Interfaces;
+using ProcPilot.Desktop.Notifications;
 using ProcPilot.Desktop.ViewModels;
 
 namespace ProcPilot.Desktop
@@ -12,10 +13,14 @@ namespace ProcPilot.Desktop
     {
         private Rect? _normalBounds;
 
-        public MainWindow(IProcessMonitoringService processMonitoringService, HistoryViewModel history)
+        public MainWindow(
+            IProcessMonitoringService processMonitoringService,
+            HistoryViewModel history,
+            ProcessNotificationService processNotificationService,
+            IBlockedProcessService blockedProcessService)
         {
             InitializeComponent();
-            var viewModel = new MainWindowViewModel(processMonitoringService, history);
+            var viewModel = new MainWindowViewModel(processMonitoringService, history, processNotificationService, blockedProcessService);
             DataContext = viewModel;
             MemoryGraph.Points = viewModel.MemoryChartPoints;
         }

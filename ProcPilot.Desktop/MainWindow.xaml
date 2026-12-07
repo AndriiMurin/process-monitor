@@ -122,6 +122,104 @@
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
+        <Style x:Key="SortComboBoxItem" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#DCE9F3" />
+            <Setter Property="Background" Value="#13263A" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#1B496B" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Background" Value="#0E7490" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SortComboBox" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#EAF5FA" />
+            <Setter Property="Background" Value="#13263A" />
+            <Setter Property="BorderBrush" Value="#2A5873" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource SortComboBoxItem}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <Border x:Name="ComboBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="6">
+                                <Grid>
+                                    <ContentPresenter Margin="{TemplateBinding Padding}"
+                                                      VerticalAlignment="Center"
+                                                      Content="{TemplateBinding SelectionBoxItem}"
+                                                      ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                      TextElement.Foreground="{TemplateBinding Foreground}" />
+                                    <Path Data="M 0 0 L 4 4 L 8 0"
+                                          Stroke="#8EAEC2"
+                                          StrokeThickness="1.5"
+                                          HorizontalAlignment="Right"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,10,0" />
+                                    <ToggleButton x:Name="DropDownToggle"
+                                                  IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                  Focusable="False"
+                                                  Background="Transparent"
+                                                  BorderThickness="0">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border Background="Transparent" />
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                    </ToggleButton>
+                                </Grid>
+                            </Border>
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   Placement="Bottom"
+                                   PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                                   AllowsTransparency="True"
+                                   PopupAnimation="Slide">
+                                <Border Background="#13263A"
+                                        BorderBrush="#2A5873"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Margin="0,4,0,0"
+                                        MinWidth="130">
+                                    <ScrollViewer MaxHeight="220" CanContentScroll="True">
+                                        <ItemsPresenter />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="#10C6E5" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="#10C6E5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="DangerButton" TargetType="Button">
             <Setter Property="Background" Value="#08B9D8" />
             <Setter Property="Foreground" Value="#062033" />
@@ -236,6 +334,12 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#075A86" />
+                    <Setter Property="Foreground" Value="#FFFFFF" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
 
         <Style x:Key="ProcessNumericCell" TargetType="DataGridCell" BasedOn="{StaticResource ProcessDataGridCell}">
@@ -274,11 +378,67 @@
                          <Button Command="{Binding NavigateCommand}" CommandParameter="Processes" Style="{StaticResource SideNavigationButton}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE80A;" Style="{StaticResource NavIcon}" /><TextBlock Text="Processes" VerticalAlignment="Center" /></StackPanel></Button>
                          <Button Command="{Binding NavigateCommand}" CommandParameter="Performance" Style="{StaticResource SideNavigationButton}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource NavIcon}" /><TextBlock Text="Performance" VerticalAlignment="Center" /></StackPanel></Button>
                          <Button Command="{Binding NavigateCommand}" CommandParameter="History" Style="{StaticResource SideNavigationButton}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE81C;" Style="{StaticResource NavIcon}" /><TextBlock Text="History" VerticalAlignment="Center" /></StackPanel></Button>
+                          <Button Command="{Binding NavigateCommand}" CommandParameter="Blocklist" Style="{StaticResource SideNavigationButton}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" Style="{StaticResource NavIcon}" /><TextBlock Text="Blocklist" VerticalAlignment="Center" /></StackPanel></Button>
                          <Button Command="{Binding NavigateCommand}" CommandParameter="Settings" Style="{StaticResource SideNavigationButton}"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" Style="{StaticResource NavIcon}" /><TextBlock Text="Settings" VerticalAlignment="Center" /></StackPanel></Button>
                     </StackPanel>
 
                 </Grid>
             </Border>
+
+            <ItemsControl Grid.Column="1"
+                          Grid.ColumnSpan="1"
+                          ItemsSource="{Binding Notifications}"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Top"
+                          Margin="0,58,18,0"
+                          Panel.ZIndex="100"
+                          IsHitTestVisible="True">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="#17344A"
+                                BorderBrush="#18C8E5"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="13,10"
+                                Margin="0,0,0,8"
+                                Width="300"
+                                IsHitTestVisible="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Process started"
+                                               Foreground="#72E9F7"
+                                               FontSize="11"
+                                               FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding ProcessName}"
+                                               Foreground="#F3FBFF"
+                                               FontSize="13"
+                                               Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding DetectedAtDisplay}"
+                                               Foreground="#A9C6D5"
+                                               FontSize="10"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Content="×"
+                                        Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}"
+                                        Foreground="#B9CBD8"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        FontSize="16"
+                                        Padding="5,0"
+                                        Cursor="Hand"
+                                        IsHitTestVisible="True"
+                                        ToolTip="Dismiss" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
 
              <Grid Grid.Column="1" Margin="0" Background="#0B1625">
                 <Grid.RowDefinitions>
@@ -342,11 +502,12 @@
                                 <Grid Margin="0,0,0,9">
                                      <Grid.ColumnDefinitions>
                                          <ColumnDefinition Width="*" />
-                                         <ColumnDefinition Width="215" />
+                                          <ColumnDefinition Width="205" />
+                                          <ColumnDefinition Width="125" />
                                          <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="Process activity" Foreground="#F2F6F9" FontSize="15" />
-                                     <Grid Grid.Column="1" Width="200" HorizontalAlignment="Center">
+                                      <Grid Grid.Column="1" Width="195" HorizontalAlignment="Center">
                                         <TextBox x:Name="ProcessFilterBox"
                                                  Text="{Binding ProcessFilterText, UpdateSourceTrigger=PropertyChanged}"
                                                  Foreground="#EAF5FA"
@@ -374,7 +535,13 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </Grid>
-                                    <TextBlock Grid.Column="2" Text="{Binding ProcessCount, StringFormat={}{0} processes detected}" Foreground="#B9CBD8" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                     <ComboBox Grid.Column="2"
+                                               Style="{StaticResource SortComboBox}"
+                                               ItemsSource="{Binding ProcessSortOptions}"
+                                               SelectedItem="{Binding ProcessSortMode, UpdateSourceTrigger=PropertyChanged}"
+                                               Margin="5,0,0,0"
+                                               ToolTip="Sort processes by resource usage" />
+                                     <TextBlock Grid.Column="3" Text="{Binding ProcessCount, StringFormat={}{0} processes detected}" Foreground="#B9CBD8" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                 </Grid>
                                  <DataGrid Grid.Row="1" ItemsSource="{Binding ProcessesView}" SelectedItem="{Binding SelectedProcess, Mode=TwoWay}" Style="{StaticResource ProcessDataGrid}" ColumnHeaderStyle="{StaticResource ProcessDataGridHeader}" RowStyle="{StaticResource ProcessDataGridRow}" CellStyle="{StaticResource ProcessDataGridCell}">
                                     <DataGrid.Columns>
@@ -407,23 +574,22 @@
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition Height="54" /><RowDefinition Height="*" /><RowDefinition Height="46" /></Grid.RowDefinitions>
                                 <Grid Grid.Row="0" Margin="10,7,10,5">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="260" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="260" /></Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Text="&#xE70F;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#05C7E5" Margin="0,0,9,0" />
                                         <TextBlock Text="Running processes" Foreground="#F5FBFF" FontSize="14" FontWeight="SemiBold" />
                                     </StackPanel>
                                     <Border Grid.Column="1" Background="#17283A" BorderBrush="#38536B" BorderThickness="1" CornerRadius="6" Margin="8,0,8,0">
                                         <Grid>
-                                            <TextBox x:Name="ProcessesSearchBox" Text="{Binding ProcessFilterText, UpdateSourceTrigger=PropertyChanged}" Foreground="#EAF5FA" Background="Transparent" BorderThickness="0" Padding="30,7,8,7" FontSize="11" ToolTip="Search processes by name" />
+                                            <TextBox x:Name="ProcessesSearchBox" Text="{Binding ProcessFilterText, UpdateSourceTrigger=PropertyChanged}" Foreground="#EAF5FA" Background="Transparent" BorderThickness="0" Padding="30,0,8,0" VerticalContentAlignment="Center" FontSize="11" ToolTip="Search processes by name" />
                                             <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" IsHitTestVisible="False" Foreground="#8FA6BC" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center" />
                                             <TextBlock Text="Search processes by name" IsHitTestVisible="False" Foreground="#7189A0" FontSize="11" Margin="30,0,0,0" VerticalAlignment="Center">
                                                 <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=ProcessesSearchBox}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                                             </TextBlock>
                                         </Grid>
                                     </Border>
-                                    <Button Grid.Column="2" Content="&#xE8B5;" FontFamily="Segoe MDL2 Assets" Command="{Binding RefreshCommand}" Foreground="#DDEAF5" Background="#20364A" BorderBrush="#3B5D78" BorderThickness="1" Padding="11,7" Cursor="Hand" ToolTip="Refresh process list" />
                                 </Grid>
-                                <DataGrid Grid.Row="1" ItemsSource="{Binding ProcessesView}" SelectedItem="{Binding SelectedProcess, Mode=TwoWay}" Style="{StaticResource ProcessDataGrid}" ColumnHeaderStyle="{StaticResource ProcessDataGridHeader}" RowStyle="{StaticResource ProcessDataGridRow}" CellStyle="{StaticResource ProcessDataGridCell}">
+                                <DataGrid Grid.Row="1" ItemsSource="{Binding ProcessesView}" SelectedItem="{Binding SelectedProcess, Mode=TwoWay}" SelectionMode="Single" SelectionUnit="FullRow" Style="{StaticResource ProcessDataGrid}" ColumnHeaderStyle="{StaticResource ProcessDataGridHeader}" RowStyle="{StaticResource ProcessDataGridRow}" CellStyle="{StaticResource ProcessDataGridCell}">
                                     <DataGrid.Columns>
                                         <DataGridTemplateColumn Header="PROCESS" Width="2.2*"><DataGridTemplateColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#11C7E5" Margin="4,0,10,0" VerticalAlignment="Center" /><TextBlock Text="{Binding Name}" VerticalAlignment="Center" /></StackPanel></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                                         <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="1*" CellStyle="{StaticResource ProcessNumericCell}" />
@@ -559,11 +725,161 @@
                         <Border Background="#2A2A2A" BorderBrush="#3A3A3A" BorderThickness="1" Padding="22" Style="{StaticResource AnimatedCard}">
                             <StackPanel>
                                 <TextBlock Text="Settings" Foreground="#F2F6F9" FontSize="19" />
-                                <TextBlock Text="Customize monitoring preferences." Foreground="#B9CBD8" FontSize="12" Margin="0,6,0,24" />
+                                <TextBlock Text="Customize monitoring preferences and silent process notifications." Foreground="#B9CBD8" FontSize="12" Margin="0,6,0,24" />
                                 <CheckBox Content="Enable automatic refresh" IsChecked="{Binding IsAutoRefreshEnabled, Mode=TwoWay}" Foreground="#EEF5FA" Margin="0,0,0,15" />
+                                <CheckBox Content="Enable silent process notifications" IsChecked="{Binding NotificationsEnabled, Mode=TwoWay}" Foreground="#EEF5FA" Margin="0,0,0,12" />
+                                <TextBlock Text="Notify when these processes start" Foreground="#F5FBFF" FontSize="13" FontWeight="SemiBold" Margin="0,6,0,8" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding NotificationRuleProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                             Foreground="#EAF5FA"
+                                             Background="#17283A"
+                                             BorderBrush="#38536B"
+                                             BorderThickness="1"
+                                             Padding="9,6"
+                                             VerticalContentAlignment="Center"
+                                             ToolTip="For example: notepad.exe" />
+                                    <Button Grid.Column="1"
+                                            Content="Add rule"
+                                            Command="{Binding AddNotificationRuleCommand}"
+                                            Margin="8,0,0,0"
+                                            Padding="12,6"
+                                            Background="#123D55"
+                                            Foreground="#6EE9FF"
+                                            BorderBrush="#167E9A"
+                                            BorderThickness="1"
+                                            Cursor="Hand" />
+                                </Grid>
+                                <ItemsControl ItemsSource="{Binding NotificationRules}" Margin="0,0,0,18">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#17283A" BorderBrush="#29445C" BorderThickness="1" CornerRadius="5" Padding="8,5" Margin="0,0,0,5">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding ProcessName}" Foreground="#DCE9F3" VerticalAlignment="Center" />
+                                                    <CheckBox Grid.Column="1" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" Margin="10,0,8,0" ToolTip="Enable or disable this rule" />
+                                                    <Button Grid.Column="2" Content="×" Command="{Binding DataContext.RemoveNotificationRuleCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Foreground="#B9CBD8" Background="Transparent" BorderThickness="0" FontSize="16" Cursor="Hand" ToolTip="Remove rule" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                                 <TextBlock Text="Process visibility follows Windows permissions. Restricted processes can show limited details." Foreground="#B9CBD8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,25" />
                                 <Button Command="{Binding SaveSettingsCommand}" Content="Save settings" Width="125" HorizontalAlignment="Left" Background="#42D4E8" Foreground="#163D58" BorderThickness="0" Padding="12,8" Cursor="Hand" />
                             </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Grid Visibility="{Binding IsBlocklist, Converter={StaticResource BooleanToVisibilityConverter}}" Style="{StaticResource AnimatedPage}">
+                        <Border Background="#2A2A2A" BorderBrush="#3A3A3A" BorderThickness="1" Padding="22" Style="{StaticResource AnimatedCard}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="Blocked processes" Foreground="#F2F6F9" FontSize="19" />
+                                    <TextBlock Text="Manage process rules stored in the application database." Foreground="#B9CBD8" FontSize="12" Margin="0,6,0,20" />
+                                </StackPanel>
+                                <Grid Grid.Row="1" Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="260" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding BlockedProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                             Foreground="#EAF5FA"
+                                             Background="#17283A"
+                                             BorderBrush="#38536B"
+                                             BorderThickness="1"
+                                             Padding="9,6"
+                                             VerticalContentAlignment="Center"
+                                             ToolTip="For example: notepad.exe" />
+                                    <Button Grid.Column="1"
+                                            Content="Add process"
+                                            Command="{Binding AddBlockedProcessCommand}"
+                                            Margin="8,0,0,0"
+                                            Padding="12,6"
+                                            Background="#123D55"
+                                            Foreground="#6EE9FF"
+                                            BorderBrush="#167E9A"
+                                            BorderThickness="1"
+                                            Cursor="Hand" />
+                                    <Border Grid.Column="3" Background="#17283A" BorderBrush="#38536B" BorderThickness="1" CornerRadius="6" Margin="12,0,0,0">
+                                        <TextBox Text="{Binding BlockedProcessFilterText, UpdateSourceTrigger=PropertyChanged}"
+                                                 Foreground="#EAF5FA"
+                                                 Background="Transparent"
+                                                 BorderThickness="0"
+                                                 Padding="9,6"
+                                                 VerticalContentAlignment="Center"
+                                                 FontSize="11"
+                                                 ToolTip="Filter blocked processes" />
+                                    </Border>
+                                </Grid>
+                                <Grid Grid.Row="2">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="{Binding BlocklistStatus}" Foreground="#9FC0D0" FontSize="11" Margin="0,0,0,10" />
+                                    <DataGrid Grid.Row="1"
+                                              ItemsSource="{Binding BlockedProcessesView}"
+                                              AutoGenerateColumns="False"
+                                              IsReadOnly="True"
+                                              CanUserAddRows="False"
+                                              HeadersVisibility="Column"
+                                              Background="#17283A"
+                                              Foreground="#DCE9F3"
+                                              BorderBrush="#29445C"
+                                              BorderThickness="1"
+                                              RowHeight="38"
+                                              ColumnHeaderStyle="{StaticResource ProcessDataGridHeader}"
+                                              RowStyle="{StaticResource ProcessDataGridRow}"
+                                              CellStyle="{StaticResource ProcessDataGridCell}">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessName}" Width="*" />
+                                            <DataGridTemplateColumn Header="STATUS" Width="150">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                                  Command="{Binding DataContext.ToggleBlockedProcessCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                  CommandParameter="{Binding}"
+                                                                  Content="Enabled"
+                                                                  Foreground="#DCE9F3"
+                                                                  VerticalAlignment="Center" />
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="ACTION" Width="110">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Button Content="Remove"
+                                                                Command="{Binding DataContext.RemoveBlockedProcessCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"
+                                                                Foreground="#FFB5B5"
+                                                                Background="Transparent"
+                                                                BorderBrush="#8E4B55"
+                                                                BorderThickness="1"
+                                                                Padding="8,3"
+                                                                Cursor="Hand" />
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </Grid>
                         </Border>
                     </Grid>
 
