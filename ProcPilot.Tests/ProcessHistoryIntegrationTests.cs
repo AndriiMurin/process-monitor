@@ -14,6 +14,117 @@ namespace ProcPilot.Tests;
 public class ProcessHistoryIntegrationTests
 {
     [Fact]
+    public async Task LockedDatabase_RetriesPendingStartAndExitAfterWriterReleasesLock()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = path, DefaultTimeout = 1, Pooling = false
+            }.ToString();
+            await using var provider = new ServiceCollection().AddInfrastructure(connectionString)
+                .BuildServiceProvider();
+            await using var scope = provider.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.Database.MigrateAsync();
+            var history = provider.GetRequiredService<IProcessHistoryCoordinator>();
+            var now = DateTime.UtcNow;
+            var start = new ProcessEvent(Guid.NewGuid(), ProcessEventType.Started, 25, "editor", now, now);
+            var exit = start with { Type = ProcessEventType.Exited, OccurredAt = now.AddSeconds(3) };
+            await using (var writer = new SqliteConnection(connectionString))
+            {
+                await writer.OpenAsync();
+                using var transaction = writer.BeginTransaction(deferred: false);
+                await history.HandleAsync([start, exit]);
+                Assert.NotNull(history.LastError);
+                Assert.Equal(1, history.PendingWriteCount);
+                transaction.Rollback();
+            }
+            await history.FlushAsync();
+            await history.FlushAsync();
+            Assert.Null(history.LastError);
+            Assert.Equal(0, history.PendingWriteCount);
+            var row = await db.ProcessExecutions.SingleAsync();
+            Assert.Equal(start.InstanceId, row.InstanceId);
+            Assert.Equal(exit.OccurredAt, row.EndedAt);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    [InlineData(false, -1)]
+    public async Task Restart_ClosesOnlyExactBaselineMatch_AndRetriesSqliteErrors(bool unavailable, int offset)
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+        var source = new ControlledMonitoring();
+        var clock = new ManualClock();
+        var observer = new ObservingHandler();
+        ServiceProvider Session()
+        {
+            var services = new ServiceCollection();
+            services.AddInfrastructure("DataSource=:memory:");
+            services.AddDbContext<AppDbContext>(options => options.UseSqlite(connection));
+            services.AddSingleton<IProcessMonitoringService>(source);
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddSingleton<IProcessEventHandler>(observer);
+            return services.BuildServiceProvider();
+        }
+
+        var start = clock.Now.UtcDateTime;
+        var process = new ProcessSnapshot { Pid = 42, Name = "editor", StartedAt = start };
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(connection).Options);
+        await db.Database.MigrateAsync();
+        await using (var first = Session())
+        {
+            var events = first.GetRequiredService<IProcessEventCoordinator>();
+            await events.PollAsync();
+            source.Processes = [process];
+            await events.PollAsync();
+        }
+        var original = await db.ProcessExecutions.AsNoTracking().SingleAsync();
+        observer.Events.Clear();
+        process.StartedAt = offset < 0 ? null : start.AddTicks(offset);
+        await using var second = Session();
+        var pipeline = second.GetRequiredService<IProcessEventCoordinator>();
+        var history = second.GetRequiredService<IProcessHistoryCoordinator>();
+        if (unavailable)
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE ProcessExecutions RENAME TO Unavailable");
+        await pipeline.PollAsync();
+        Assert.Empty(observer.Events);
+        clock.Now = clock.Now.AddMinutes(2);
+        source.Processes = [];
+        await pipeline.PollAsync();
+        if (unavailable)
+        {
+            Assert.NotNull(history.LastError);
+            Assert.Equal(1, history.PendingWriteCount);
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE Unavailable RENAME TO ProcessExecutions");
+            await db.Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER fail_update BEFORE UPDATE ON ProcessExecutions BEGIN SELECT RAISE(ABORT, 'busy'); END");
+            await pipeline.PollAsync();
+            Assert.NotNull(history.LastError);
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_update");
+        }
+        clock.Now = clock.Now.AddMinutes(1);
+        await pipeline.PollAsync();
+        Assert.Null(history.LastError);
+        Assert.Equal(0, history.PendingWriteCount);
+        Assert.Equal(ProcessEventType.Exited, Assert.Single(observer.Events).Type);
+        var row = await db.ProcessExecutions.AsNoTracking().SingleAsync();
+        Assert.Equal(original.Id, row.Id);
+        Assert.Equal(original.InstanceId, row.InstanceId);
+        Assert.Equal(offset == 0 ? start.AddMinutes(2) : (DateTime?)null, row.EndedAt);
+    }
+
+    [Fact]
     public async Task Pipeline_RecordsPidReuseAndExposesStatisticsFromSqlite()
     {
         await using var connection = new SqliteConnection("DataSource=:memory:");

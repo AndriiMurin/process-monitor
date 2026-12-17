@@ -1,4 +1,6 @@
-﻿using System.Windows;
+using Microsoft.Data.Sqlite;
+using ProcPilot.Infrastructure.Services;
+using System.Windows;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ProcPilot.Infrastructure;
@@ -16,75 +18,81 @@ namespace ProcPilot.Desktop
     public partial class App : System.Windows.Application
     {
         public static IServiceProvider Services { get; private set; } = null!;
-        private readonly CancellationTokenSource _monitoringCancellation = new();
-        private Task? _monitoringTask;
+        private MonitoringSession? _monitoring;
+        private Task? _initialization;
 
-        protected override void OnStartup(StartupEventArgs e)
+        protected override async void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
-
-            var services = new ServiceCollection();
-            services.AddInfrastructure();
-            services.AddSingleton<NotificationSettingsStore>();
-            services.AddSingleton<ProcessNotificationService>();
-            services.AddSingleton<IProcessEventHandler>(provider => provider.GetRequiredService<ProcessNotificationService>());
-            services.AddTransient<MainWindow>();
-            services.AddTransient<HistoryViewModel>();
-
-            Services = services.BuildServiceProvider();
-
-            // zastosowanie migracji
-            using var scope = Services.CreateScope();
-            var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            dbContext.Database.Migrate();
-
-            var coordinator = Services.GetRequiredService<IProcessEventCoordinator>();
-            _monitoringTask = Task.Run(() => MonitorAsync(coordinator, _monitoringCancellation.Token));
-
-            var window = Services.GetRequiredService<MainWindow>();
-            window.Show();
-        }
-
-        private static async Task MonitorAsync(IProcessEventCoordinator coordinator, CancellationToken token)
-        {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             try
             {
-                do
-                {
-                    await coordinator.PollAsync(token).ConfigureAwait(false);
-                    if (coordinator.LastError is string error) Trace.TraceWarning(error);
-                    if (Services.GetRequiredService<IProcessHistoryCoordinator>().LastError is string historyError)
-                        Trace.TraceWarning(historyError);
-                } while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
+                var services = new ServiceCollection();
+                services.AddInfrastructure();
+                services.AddSingleton<NotificationSettingsStore>();
+                services.AddSingleton<ProcessNotificationService>();
+                services.AddSingleton<IProcessEventHandler>(provider => provider.GetRequiredService<ProcessNotificationService>());
+                services.AddSingleton<MonitoringSession>();
+                services.AddTransient<MainWindow>();
+                services.AddTransient<HistoryViewModel>();
+                Services = services.BuildServiceProvider();
+
+                _initialization = Task.Run(InitializeAsync);
+                await _initialization;
+                if (Dispatcher.HasShutdownStarted) return;
+
+                _monitoring = Services.GetRequiredService<MonitoringSession>();
+                _monitoring.Start();
+                Services.GetRequiredService<MainWindow>().Show();
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                Trace.TraceError(ex.ToString());
+                MessageBox.Show($"ProcPilot could not start.\n{ex.GetBaseException().Message}",
+                    "ProcPilot", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown(1);
+            }
+        }
+
+        private static async Task InitializeAsync()
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await using var scope = Services.CreateAsyncScope();
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    await db.Database.MigrateAsync().ConfigureAwait(false);
+                    break;
+                }
+                catch (SqliteException ex) when (attempt < 3 && ex.SqliteErrorCode is 5 or 6)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt)).ConfigureAwait(false);
+                }
+            }
+            // Load notification settings off the dispatcher as well.
+            Services.GetRequiredService<MonitoringSession>();
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
-            _monitoringCancellation.Cancel();
             try
             {
-                _monitoringTask?.GetAwaiter().GetResult();
-                // Give queued writes one final bounded attempt before disposing DI.
-                using var flush = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                var errors = Services.GetRequiredService<IProcessEventDispatcher>().DispatchAsync([], flush.Token)
-                    .GetAwaiter().GetResult();
-                foreach (var error in errors) Trace.TraceWarning(error);
-                Services.GetRequiredService<IProcessHistoryCoordinator>().FlushAsync(flush.Token)
-                    .GetAwaiter().GetResult();
-                if (Services.GetRequiredService<IProcessHistoryCoordinator>().LastError is string historyError)
-                    Trace.TraceWarning(historyError);
+                if (_initialization is { IsCompleted: false })
+                    _initialization.WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                _monitoring?.StopAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                (Services as IDisposable)?.Dispose();
+            }
+            catch (TimeoutException)
+            {
+                // Do not dispose services still in use by a blocked worker.
+                Trace.TraceWarning("ProcPilot shutdown timed out. Pending history may be incomplete.");
             }
             catch (Exception ex)
             {
-                Trace.TraceWarning($"Unable to finish process history tracking: {ex.Message}");
+                Trace.TraceWarning($"Unable to finish process monitoring: {ex}");
             }
             finally
             {
-                _monitoringCancellation.Dispose();
-                (Services as IDisposable)?.Dispose();
                 base.OnExit(e);
             }
         }

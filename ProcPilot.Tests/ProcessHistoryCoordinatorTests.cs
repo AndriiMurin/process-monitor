@@ -127,6 +127,32 @@ public class ProcessHistoryCoordinatorTests
     }
 
     [Fact]
+    public async Task Restore_SkipsAmbiguousEstimatedAndClosedExecutions()
+    {
+        var history = new MemoryHistoryService { ReadFailures = 1 };
+        var start = Started();
+        var detector = new ScriptedEventDetector
+        {
+            Baseline = new Dictionary<Guid, (int, DateTime)> { [start.InstanceId] = (start.Pid, Start) }
+        };
+        for (int id = 1; id <= 4; id++)
+            history.Entries.Add(new ProcessExecution
+            {
+                Id = id, InstanceId = Guid.NewGuid(), Pid = start.Pid, StartedAt = Start,
+                IsStartTimeEstimated = id == 3, EndedAt = id == 4 ? Start : null
+            });
+        using var provider = Provider(history);
+        var coordinator = new ProcessHistoryCoordinator(provider.GetRequiredService<IServiceScopeFactory>(), detector);
+        await coordinator.FlushAsync();
+        Assert.NotNull(coordinator.LastError);
+        await coordinator.HandleAsync([Exited(start)]);
+        Assert.Null(coordinator.LastError);
+        Assert.All(history.Entries.Take(3), row => Assert.Null(row.EndedAt));
+        Assert.Equal(Start, history.Entries.Last().EndedAt);
+        Assert.Equal(0, history.AddCalls);
+    }
+
+    [Fact]
     public async Task Handle_ExitOfBaselineProcessDoesNotInventAStart()
     {
         var history = new MemoryHistoryService();
