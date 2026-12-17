@@ -16,6 +16,13 @@ namespace ProcPilot.Infrastructure.Services
             _dbContext = dbContext;
         }
 
+        public Task<IReadOnlyList<ProcessExecution>> GetOpenExecutionsAsync(CancellationToken cancellationToken = default) =>
+            ExecuteDbOperationAsync<IReadOnlyList<ProcessExecution>>(async () =>
+                await _dbContext.ProcessExecutions.AsNoTracking()
+                    .Where(e => e.EndedAt == null && !e.IsStartTimeEstimated && e.InstanceId != null)
+                    .ToListAsync(cancellationToken),
+                "Failed to read open process executions.", cancellationToken);
+
         public async Task<ProcessExecution> AddExecutionAsync(
             ProcessExecution execution,
             CancellationToken cancellationToken = default)

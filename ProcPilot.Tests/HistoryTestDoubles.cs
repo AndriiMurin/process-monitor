@@ -5,6 +5,7 @@ namespace ProcPilot.Tests;
 
 internal sealed class ScriptedEventDetector : IProcessEventDetector
 {
+    public IReadOnlyDictionary<Guid, (int Pid, DateTime StartedAt)>? Baseline { get; set; }
     public IReadOnlyList<ProcessEvent> Events { get; set; } = [];
     public bool Fail { get; set; }
     public IReadOnlyList<ProcessEvent> Sample()
@@ -24,6 +25,18 @@ internal sealed class MemoryHistoryService : IProcessExecutionHistoryService
     public bool LoseNextInsertResponse { get; set; }
     public bool CancelNextInsert { get; set; }
     public int AddCalls { get; private set; }
+    public int ReadFailures { get; set; }
+
+    public Task<IReadOnlyList<ProcessExecution>> GetOpenExecutionsAsync(CancellationToken cancellationToken = default)
+    {
+        if (ReadFailures > 0)
+        {
+            ReadFailures--;
+            throw new InvalidOperationException("Test read failed");
+        }
+        return Task.FromResult<IReadOnlyList<ProcessExecution>>(Entries
+            .Where(e => e.EndedAt is null && !e.IsStartTimeEstimated && e.InstanceId.HasValue).ToArray());
+    }
 
     public Task<ProcessExecution> AddExecutionAsync(ProcessExecution execution, CancellationToken cancellationToken = default)
     {

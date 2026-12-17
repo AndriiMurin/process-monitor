@@ -4,6 +4,8 @@ namespace ProcPilot.Application.Interfaces
 {
     public interface IProcessExecutionHistoryService
     {
+        Task<IReadOnlyList<ProcessExecution>> GetOpenExecutionsAsync(CancellationToken cancellationToken = default);
+
         Task<ProcessExecution> AddExecutionAsync(ProcessExecution execution, CancellationToken cancellationToken = default);
 
         Task<bool> UpdateEndedAtAsync(int id, DateTime endedAt, CancellationToken cancellationToken = default);

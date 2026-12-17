@@ -9,6 +9,7 @@ public sealed class ProcessEventDetector : IProcessEventDetector
     private readonly object _gate = new();
     private readonly TimeProvider _clock;
     private Dictionary<int, TrackedProcess>? _previous;
+    public IReadOnlyDictionary<Guid, (int Pid, DateTime StartedAt)>? Baseline { get; private set; }
 
     public ProcessEventDetector(IProcessMonitoringService monitoring, TimeProvider? clock = null)
     {
@@ -64,6 +65,8 @@ public sealed class ProcessEventDetector : IProcessEventDetector
                 }
             }
 
+            Baseline ??= current.Values.Where(p => p.StartedAt.HasValue)
+                .ToDictionary(p => p.InstanceId, p => (p.Pid, p.StartedAt!.Value));
             _previous = current;
             return events;
         }
