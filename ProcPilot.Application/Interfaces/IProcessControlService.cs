@@ -4,5 +4,8 @@ namespace ProcPilot.Application.Interfaces;
 
 public interface IProcessControlService
 {
-    ProcessTerminationResult TerminateProcess(int pid, string? expectedProcessName = null);
+    ProcessTerminationResult TerminateProcess(
+        int pid,
+        string? expectedProcessName = null,
+        DateTime? expectedStartTimeUtc = null);
 }
