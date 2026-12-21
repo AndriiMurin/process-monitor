@@ -65,6 +65,52 @@ public class ProcessControlServiceTests
     }
 
     [Fact]
+    public void TerminateProcess_KillsControlledTestProcess_WhenExpectedStartTimeMatches()
+    {
+        using var testProcess = StartControlledTestProcess();
+        try
+        {
+            var service = new ProcessControlService();
+            var startTimeUtc = testProcess.StartTime.ToUniversalTime();
+            var result = service.TerminateProcess(testProcess.Id, "powershell", startTimeUtc);
+
+            Assert.True(result.IsSuccess);
+            Assert.Equal(ProcessTerminationStatus.Success, result.Status);
+            Assert.True(testProcess.WaitForExit(3000));
+        }
+        finally
+        {
+            if (!testProcess.HasExited)
+            {
+                testProcess.Kill();
+            }
+        }
+    }
+
+    [Fact]
+    public void TerminateProcess_ReturnsNotFound_WhenExpectedStartTimeDoesNotMatch()
+    {
+        using var testProcess = StartControlledTestProcess();
+        try
+        {
+            var service = new ProcessControlService();
+            var wrongStartTime = testProcess.StartTime.ToUniversalTime().AddMinutes(-5);
+            var result = service.TerminateProcess(testProcess.Id, "powershell", wrongStartTime);
+
+            Assert.False(result.IsSuccess);
+            Assert.Equal(ProcessTerminationStatus.NotFound, result.Status);
+            Assert.False(testProcess.HasExited);
+        }
+        finally
+        {
+            if (!testProcess.HasExited)
+            {
+                testProcess.Kill();
+            }
+        }
+    }
+
+    [Fact]
     public void TerminateProcess_ReturnsNotFound_ForExitedOrMissingProcess()
     {
         using var testProcess = StartControlledTestProcess();

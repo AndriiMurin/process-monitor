@@ -26,7 +26,10 @@ public class ProcessControlService : IProcessControlService
         "memory compression"
     };
 
-    public ProcessTerminationResult TerminateProcess(int pid, string? expectedProcessName = null)
+    public ProcessTerminationResult TerminateProcess(
+        int pid,
+        string? expectedProcessName = null,
+        DateTime? expectedStartTimeUtc = null)
     {
         if (pid is 0 or 4 || pid == Environment.ProcessId)
         {
@@ -88,6 +91,21 @@ public class ProcessControlService : IProcessControlService
                     $"Cannot terminate critical system process '{actualName}' (PID {pid}).");
             }
 
+            if (expectedStartTimeUtc.HasValue)
+            {
+                var expectedUtc = expectedStartTimeUtc.Value.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(expectedStartTimeUtc.Value, DateTimeKind.Utc)
+                    : expectedStartTimeUtc.Value.ToUniversalTime();
+                var actualStartTimeUtc = process.StartTime.ToUniversalTime();
+                if (Math.Abs((actualStartTimeUtc - expectedUtc).TotalMilliseconds) > 1)
+                {
+                    return new ProcessTerminationResult(
+                        false,
+                        ProcessTerminationStatus.NotFound,
+                        $"Process PID {pid} start time does not match expected instance.");
+                }
+            }
+
             process.Kill();
             return new ProcessTerminationResult(
                 true,
@@ -138,11 +156,11 @@ public class ProcessControlService : IProcessControlService
         return ProtectedProcessNames.Contains(NormalizeProcessName(processName));
     }
 
-    private static string NormalizeProcessName(string processName)
+    internal static string NormalizeProcessName(string? processName)
     {
-        var trimmed = processName.Trim();
+        var trimmed = processName?.Trim() ?? string.Empty;
         return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            ? trimmed[..^4]
+            ? trimmed[..^4].TrimEnd()
             : trimmed;
     }
 }
