@@ -140,12 +140,17 @@ namespace ProcPilot.Infrastructure.Services
 
         public void TerminateProcess(int processId)
         {
-            if (processId <= 0 || processId == Environment.ProcessId)
+            if (processId <= 0 || processId == 4 || processId == Environment.ProcessId)
             {
                 throw new InvalidOperationException("The selected process cannot be terminated.");
             }
 
             using var process = Process.GetProcessById(processId);
+            if (ProcessControlService.IsProtectedProcessName(process.ProcessName))
+            {
+                throw new InvalidOperationException($"Cannot terminate critical system process '{process.ProcessName}'.");
+            }
+
             process.Kill(entireProcessTree: true);
             process.WaitForExit(2000);
         }

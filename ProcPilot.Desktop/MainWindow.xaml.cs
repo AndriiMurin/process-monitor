@@ -15,12 +15,18 @@ namespace ProcPilot.Desktop
 
         public MainWindow(
             IProcessMonitoringService processMonitoringService,
+            IProcessControlService processControlService,
             HistoryViewModel history,
             ProcessNotificationService processNotificationService,
             IBlockedProcessService blockedProcessService)
         {
             InitializeComponent();
-            var viewModel = new MainWindowViewModel(processMonitoringService, history, processNotificationService, blockedProcessService);
+            var viewModel = new MainWindowViewModel(
+                processMonitoringService,
+                processControlService,
+                history,
+                processNotificationService,
+                blockedProcessService);
             DataContext = viewModel;
             MemoryGraph.Points = viewModel.MemoryChartPoints;
         }

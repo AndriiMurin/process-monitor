@@ -14,6 +14,7 @@ public class ProcessControlService : IProcessControlService
         "idle",
         "system",
         "registry",
+        "secure system",
         "smss",
         "csrss",
         "wininit",
@@ -25,6 +26,18 @@ public class ProcessControlService : IProcessControlService
         "fontdrvhost",
         "memory compression"
     };
+
+    private readonly Func<int, IProcessTarget> _processLookup;
+
+    public ProcessControlService()
+        : this(pid => new SystemProcessTarget(Process.GetProcessById(pid)))
+    {
+    }
+
+    internal ProcessControlService(Func<int, IProcessTarget> processLookup)
+    {
+        _processLookup = processLookup ?? throw new ArgumentNullException(nameof(processLookup));
+    }
 
     public ProcessTerminationResult TerminateProcess(
         int pid,
@@ -39,6 +52,14 @@ public class ProcessControlService : IProcessControlService
                 $"Cannot terminate protected process (PID {pid}).");
         }
 
+        if (IsProtectedProcessName(expectedProcessName))
+        {
+            return new ProcessTerminationResult(
+                false,
+                ProcessTerminationStatus.ProtectedSystemProcess,
+                $"Cannot terminate critical system process '{NormalizeProcessName(expectedProcessName)}' (PID {pid}).");
+        }
+
         if (pid < 0)
         {
             return new ProcessTerminationResult(
@@ -47,12 +68,12 @@ public class ProcessControlService : IProcessControlService
                 $"Process with PID {pid} was not found.");
         }
 
-        Process? process = null;
+        IProcessTarget? process = null;
         try
         {
             try
             {
-                process = Process.GetProcessById(pid);
+                process = _processLookup(pid);
             }
             catch (ArgumentException)
             {
@@ -62,15 +83,15 @@ public class ProcessControlService : IProcessControlService
                     $"Process with PID {pid} is not running.");
             }
 
-            if (process.HasExited)
+            var actualName = process.ProcessName;
+            if (IsProtectedProcessName(actualName))
             {
                 return new ProcessTerminationResult(
                     false,
-                    ProcessTerminationStatus.AlreadyExited,
-                    $"Process (PID {pid}) has already exited.");
+                    ProcessTerminationStatus.ProtectedSystemProcess,
+                    $"Cannot terminate critical system process '{actualName}' (PID {pid}).");
             }
 
-            var actualName = process.ProcessName;
             if (!string.IsNullOrWhiteSpace(expectedProcessName))
             {
                 var normalizedExpected = NormalizeProcessName(expectedProcessName);
@@ -83,12 +104,12 @@ public class ProcessControlService : IProcessControlService
                 }
             }
 
-            if (IsProtectedProcessName(actualName))
+            if (process.HasExited)
             {
                 return new ProcessTerminationResult(
                     false,
-                    ProcessTerminationStatus.ProtectedSystemProcess,
-                    $"Cannot terminate critical system process '{actualName}' (PID {pid}).");
+                    ProcessTerminationStatus.AlreadyExited,
+                    $"Process (PID {pid}) has already exited.");
             }
 
             if (expectedStartTimeUtc.HasValue)
@@ -118,6 +139,13 @@ public class ProcessControlService : IProcessControlService
                 false,
                 ProcessTerminationStatus.AlreadyExited,
                 $"Process (PID {pid}) has already exited.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return new ProcessTerminationResult(
+                false,
+                ProcessTerminationStatus.AccessDenied,
+                $"Access denied when terminating process (PID {pid}).");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorAccessDenied)
         {
@@ -162,5 +190,22 @@ public class ProcessControlService : IProcessControlService
         return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
             ? trimmed[..^4].TrimEnd()
             : trimmed;
+    }
+
+    internal interface IProcessTarget : IDisposable
+    {
+        string ProcessName { get; }
+        bool HasExited { get; }
+        DateTime StartTime { get; }
+        void Kill();
+    }
+
+    private sealed class SystemProcessTarget(Process process) : IProcessTarget
+    {
+        public string ProcessName => process.ProcessName;
+        public bool HasExited => process.HasExited;
+        public DateTime StartTime => process.StartTime;
+        public void Kill() => process.Kill();
+        public void Dispose() => process.Dispose();
     }
 }

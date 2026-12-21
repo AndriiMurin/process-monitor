@@ -47,6 +47,7 @@ namespace ProcPilot.Desktop.ViewModels
         private readonly Dictionary<int, ProcessCpuMeasurement> _fallbackCpuMeasurements = new();
         private readonly ProcessNotificationService _processNotificationService;
         private readonly IBlockedProcessService _blockedProcessService;
+        private readonly IProcessControlService _processControlService;
         private string _blockedProcessName = string.Empty;
         private string _blockedProcessFilterText = string.Empty;
         private string _blocklistStatus = string.Empty;
@@ -62,15 +63,18 @@ namespace ProcPilot.Desktop.ViewModels
 
         public MainWindowViewModel(
             IProcessMonitoringService processMonitoringService,
+            IProcessControlService processControlService,
             HistoryViewModel history,
             ProcessNotificationService processNotificationService,
             IBlockedProcessService blockedProcessService)
         {
             ArgumentNullException.ThrowIfNull(processMonitoringService);
+            ArgumentNullException.ThrowIfNull(processControlService);
             ArgumentNullException.ThrowIfNull(processNotificationService);
             ArgumentNullException.ThrowIfNull(blockedProcessService);
 
             _processMonitoringService = processMonitoringService;
+            _processControlService = processControlService;
             _processNotificationService = processNotificationService;
             _blockedProcessService = blockedProcessService;
             Themes = new ObservableCollection<ThemeOption>
@@ -1022,15 +1026,38 @@ namespace ProcPilot.Desktop.ViewModels
                 return;
             }
 
+            await TerminateProcessAsync(process);
+        }
+
+        internal async Task<ProcessTerminationResult> TerminateProcessAsync(ProcessRowViewModel process)
+        {
+            ArgumentNullException.ThrowIfNull(process);
+
             try
             {
-                await Task.Run(() => _processMonitoringService.TerminateProcess(process.ProcessId));
-                SelectedProcess = null;
+                var terminationResult = await Task.Run(() =>
+                    _processControlService.TerminateProcess(process.ProcessId, process.KnownName, process.StartedAt));
+
+                if (!terminationResult.IsSuccess)
+                {
+                    ErrorMessage = terminationResult.Message;
+                    return terminationResult;
+                }
+
+                ErrorMessage = string.Empty;
+                if (ReferenceEquals(SelectedProcess, process))
+                {
+                    SelectedProcess = null;
+                }
+
                 await RefreshAsync();
+                return terminationResult;
             }
             catch (Exception exception)
             {
-                ErrorMessage = $"Unable to end process: {exception.Message}";
+                var message = $"Unable to end process: {exception.Message}";
+                ErrorMessage = message;
+                return new ProcessTerminationResult(false, ProcessTerminationStatus.Failed, message);
             }
         }
 
@@ -1201,6 +1228,10 @@ namespace ProcPilot.Desktop.ViewModels
 
         public int ProcessId { get; }
 
+        internal string? KnownName { get; private set; }
+
+        internal DateTime? StartedAt => _startedAt;
+
         public string Name => _name;
 
         public string Pid => _pid;
@@ -1223,6 +1254,7 @@ namespace ProcPilot.Desktop.ViewModels
 
             if (_hasObservedSnapshot && snapshot.StartedAt is DateTime startedAt && _startedAt != startedAt)
             {
+                KnownName = null;
                 SetProperty(ref _name, $"Unknown (PID {snapshot.Pid})", nameof(Name));
                 SetProperty(ref _cpu, "N/A", nameof(Cpu));
                 SetProperty(ref _memory, "N/A", nameof(Memory));
@@ -1237,9 +1269,15 @@ namespace ProcPilot.Desktop.ViewModels
             SetProperty(ref _memorySortValue, ToSortValue(snapshot.RamMb), nameof(MemorySortValue));
 
             if (!string.IsNullOrWhiteSpace(snapshot.Name))
+            {
+                KnownName = snapshot.Name;
                 SetProperty(ref _name, snapshot.Name);
+            }
             else if (string.IsNullOrWhiteSpace(_name))
+            {
+                KnownName = null;
                 SetProperty(ref _name, $"Unknown (PID {snapshot.Pid})");
+            }
             SetProperty(ref _pid, snapshot.Pid.ToString());
 
             if (!updateMetrics)

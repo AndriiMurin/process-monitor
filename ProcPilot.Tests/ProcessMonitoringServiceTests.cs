@@ -176,6 +176,16 @@ namespace ProcPilot.Tests
             Assert.NotNull(current.StartedAt);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(4)]
+        public void TerminateProcess_RejectsCriticalSystemPids(int pid)
+        {
+            var service = new ProcessMonitoringService();
+
+            Assert.Throws<InvalidOperationException>(() => service.TerminateProcess(pid));
+        }
+
         [Fact]
         public void TerminateProcess_RejectsTheCurrentProcess()
         {
