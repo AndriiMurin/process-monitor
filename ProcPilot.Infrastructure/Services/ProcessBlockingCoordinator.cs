@@ -128,8 +128,7 @@ public sealed class ProcessBlockingCoordinator : IProcessBlockingCoordinator
                         false,
                         $"Process '{started.ProcessName}' (PID {started.Pid}) exited before blocking ran.",
                         DateTime.UtcNow)
-                    : MapResult(started, _processControl.TerminateProcess(
-                        started.Pid, started.ProcessName, started.StartedAt));
+                    : TerminateSafely(started);
 
                 RecordResult(result);
                 notifications.Add(result);
@@ -160,6 +159,27 @@ public sealed class ProcessBlockingCoordinator : IProcessBlockingCoordinator
             {
                 _recentResults.Dequeue();
             }
+        }
+    }
+
+    private ProcessBlockingResult TerminateSafely(ProcessEvent started)
+    {
+        try
+        {
+            return MapResult(started, _processControl.TerminateProcess(
+                started.Pid, started.ProcessName, started.StartedAt));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Volatile.Write(ref _lastError, $"Failed to terminate '{started.ProcessName}' (PID {started.Pid}): {ex.Message}");
+            return new ProcessBlockingResult(
+                started.InstanceId,
+                started.Pid,
+                started.ProcessName,
+                ProcessBlockingOutcome.Failed,
+                false,
+                $"Unexpected error terminating '{started.ProcessName}' (PID {started.Pid}): {ex.Message}",
+                DateTime.UtcNow);
         }
     }
 

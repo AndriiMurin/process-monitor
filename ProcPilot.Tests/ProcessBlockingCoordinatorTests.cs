@@ -297,6 +297,149 @@ public class ProcessBlockingCoordinatorTests
         Assert.Contains(handlers, h => ReferenceEquals(h, blocking));
     }
 
+    [Fact]
+    public async Task HandleAsync_ContinuesProcessingAndMonitoring_WhenControlServiceThrowsUnexpectedly()
+    {
+        var blocked = new StubBlockedProcessService
+        {
+            Entries =
+            [
+                new BlockedProcess { Id = 1, ProcessName = "first.exe", IsEnabled = true },
+                new BlockedProcess { Id = 2, ProcessName = "second.exe", IsEnabled = true }
+            ]
+        };
+        var control = new StubProcessControlService((pid, _, _) =>
+        {
+            if (pid == 1001)
+            {
+                throw new InvalidOperationException("Unexpected control failure");
+            }
+
+            return new ProcessTerminationResult(true, ProcessTerminationStatus.Success, "Terminated");
+        });
+
+        await using var provider = BuildProvider(blocked);
+        var coordinator = new ProcessBlockingCoordinator(provider.GetRequiredService<IServiceScopeFactory>(), control);
+        var detector = new ScriptedEventDetector
+        {
+            Events =
+            [
+                new ProcessEvent(Guid.NewGuid(), ProcessEventType.Started, 1001, "first", DateTime.UtcNow, DateTime.UtcNow),
+                new ProcessEvent(Guid.NewGuid(), ProcessEventType.Started, 1002, "second", DateTime.UtcNow, DateTime.UtcNow)
+            ]
+        };
+        var eventCoordinator = new ProcessEventCoordinator(detector, new ProcessEventDispatcher([coordinator]));
+
+        await eventCoordinator.PollAsync();
+
+        Assert.Null(eventCoordinator.LastError);
+        Assert.NotNull(coordinator.LastError);
+        Assert.Equal(2, coordinator.RecentResults.Count);
+        Assert.Equal(ProcessBlockingOutcome.Failed, coordinator.RecentResults[0].Outcome);
+        Assert.False(coordinator.RecentResults[0].IsSuccess);
+        Assert.Equal(ProcessBlockingOutcome.Terminated, coordinator.RecentResults[1].Outcome);
+        Assert.True(coordinator.RecentResults[1].IsSuccess);
+
+        // Next monitoring cycle still runs normally.
+        detector.Events = [];
+        await eventCoordinator.PollAsync();
+        Assert.Null(eventCoordinator.LastError);
+    }
+
+    [Fact]
+    public async Task Integration_IsolatedSqliteBlocklist_DisabledRuleAllowsProcessAndEnabledRuleTerminates()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"procpilot-block-{Guid.NewGuid():N}.db");
+        var connectionString = $"Data Source={dbPath}";
+
+        try
+        {
+            await using var provider = new ServiceCollection()
+                .AddInfrastructure(connectionString)
+                .BuildServiceProvider();
+
+            int ruleId;
+            await using (var initScope = provider.CreateAsyncScope())
+            {
+                var db = initScope.ServiceProvider.GetRequiredService<AppDbContext>();
+                await db.Database.MigrateAsync();
+                var blocked = initScope.ServiceProvider.GetRequiredService<IBlockedProcessService>();
+                var added = await blocked.AddAsync("powershell.exe", isEnabled: false);
+                ruleId = added.Id;
+            }
+
+            var coordinator = provider.GetRequiredService<IProcessEventCoordinator>();
+            var blocking = provider.GetRequiredService<IProcessBlockingCoordinator>();
+
+            // Establish baseline.
+            await coordinator.PollAsync();
+
+            using (var allowedProcess = StartControlledPowerShell())
+            {
+                try
+                {
+                    await coordinator.PollAsync();
+                    Assert.False(allowedProcess.HasExited);
+                    Assert.DoesNotContain(blocking.RecentResults, r => r.Pid == allowedProcess.Id);
+                }
+                finally
+                {
+                    if (!allowedProcess.HasExited)
+                    {
+                        allowedProcess.Kill();
+                        allowedProcess.WaitForExit(3000);
+                    }
+                }
+            }
+
+            await coordinator.PollAsync();
+
+            await using (var enableScope = provider.CreateAsyncScope())
+            {
+                var blocked = enableScope.ServiceProvider.GetRequiredService<IBlockedProcessService>();
+                Assert.True(await blocked.SetEnabledAsync(ruleId, true));
+            }
+
+            using var blockedProcess = StartControlledPowerShell();
+            try
+            {
+                for (var i = 0; i < 5 && blocking.RecentResults.All(r => r.Pid != blockedProcess.Id); i++)
+                {
+                    await coordinator.PollAsync();
+                }
+
+                Assert.True(blockedProcess.WaitForExit(3000));
+                var result = Assert.Single(blocking.RecentResults, r => r.Pid == blockedProcess.Id);
+                Assert.True(result.IsSuccess);
+                Assert.Equal(ProcessBlockingOutcome.Terminated, result.Outcome);
+            }
+            finally
+            {
+                if (!blockedProcess.HasExited)
+                {
+                    blockedProcess.Kill();
+                }
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
+    private static Process StartControlledPowerShell() =>
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = "-NoProfile -NonInteractive -Command \"Start-Sleep -Seconds 30\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        }) ?? throw new InvalidOperationException("Failed to start controlled test process.");
+
     private static ServiceProvider BuildProvider(IBlockedProcessService blockedService) =>
         new ServiceCollection()
             .AddSingleton(blockedService)

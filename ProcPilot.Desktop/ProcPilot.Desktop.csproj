@@ -22,4 +22,8 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ProcPilot.Tests" />
+  </ItemGroup>
+
 </Project>
